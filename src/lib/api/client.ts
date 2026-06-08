@@ -3,15 +3,15 @@ import { normalizeApiProduct } from "@/lib/products";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
-const HTTP_BASE = API_BASE
-  ? API_BASE.replace(/\/$/, "")
-  : typeof window !== "undefined"
-    ? window.location.origin
-    : "";
+function resolveHttpBase() {
+  if (API_BASE) {
+    return API_BASE.replace(/\/$/, "");
+  }
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${HTTP_BASE}${path}`, {
-    credentials: "include",           // ส่ง cookie ไปด้วยทุก request
+  const response = await fetch(`${resolveHttpBase()}${path}`, {
     headers: {
       "Content-Type": "application/json",
       ...(options.headers ?? {}),
@@ -22,8 +22,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok || payload.success === false) {
-    const message =
-      payload.error?.message ?? payload.message ?? `คำขอล้มเหลว (${response.status})`;
+    const message = payload.error?.message ?? payload.message ?? `คำขอล้มเหลว (${response.status})`;
     const error = new Error(message) as Error & { code?: string; status?: number };
     error.code = payload.error?.code;
     error.status = response.status;
@@ -40,33 +39,45 @@ export function fetchProducts(params?: {
   sort_by?: string;
   sort_order?: "asc" | "desc";
 }) {
-  const query = new URLSearchParams({
-    page: String(params?.page ?? 1),
-    limit: String(params?.limit ?? 100),
-  });
+  const page = params?.page ?? 1;
+  const limit = params?.limit ?? 100;
   const search = params?.search?.trim();
+  const query = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
   if (search) query.set("search", search);
   if (params?.sort_by) query.set("sort_by", params.sort_by);
   if (params?.sort_order) query.set("sort_order", params.sort_order);
 
-  return request<ProductsListResponse>(`/api/products?${query}`);
+  return request<ProductsListResponse>(`/api/products?${query.toString()}`);
 }
 
 export function fetchBestSellerProducts(limit = 4) {
-  return request<ProductsListResponse>(
-    `/api/products/best-sellers?${new URLSearchParams({ limit: String(limit) })}`,
-  );
+  const query = new URLSearchParams({
+    limit: String(limit),
+  });
+
+  return request<ProductsListResponse>(`/api/products/best-sellers?${query.toString()}`);
 }
 
-// ใช้ request() helper เหมือนกันทุกตัว ไม่ต้องเขียน fetch ซ้ำ
 export async function fetchProductById(id: number) {
-  const raw = await request<Record<string, unknown>>(`/api/products/${id}`);
+  const response = await fetch(`${resolveHttpBase()}/api/products/${id}`, {
+    headers: { "Content-Type": "application/json" },
+  });
+  const payload = await response.json().catch(() => ({}));
 
+  if (!response.ok) {
+    const message = payload.error?.message ?? payload.message ?? `ไม่พบสินค้า (${response.status})`;
+    throw new Error(message);
+  }
+
+  const raw = payload.success === true ? payload.data : payload;
   if (!raw?.id) {
     throw new Error("ไม่พบสินค้า");
   }
 
-  return normalizeApiProduct(raw);
+  return normalizeApiProduct(raw as Record<string, unknown>);
 }
 
 export function fetchMachines(params?: {
@@ -79,10 +90,9 @@ export function fetchMachines(params?: {
   page?: number;
   limit?: number;
 }) {
-  const query = new URLSearchParams({
-    page: String(params?.page ?? 1),
-    limit: String(params?.limit ?? 100),
-  });
+  const query = new URLSearchParams();
+  query.set("page", String(params?.page ?? 1));
+  query.set("limit", String(params?.limit ?? 100));
   if (params?.search?.trim()) query.set("search", params.search.trim());
   if (params?.province?.trim()) query.set("province", params.province.trim());
   if (params?.status) query.set("status", params.status);
@@ -90,7 +100,7 @@ export function fetchMachines(params?: {
   if (params?.sortBy) query.set("sortBy", params.sortBy);
   if (params?.sortOrder) query.set("sortOrder", params.sortOrder);
 
-  return request<MachinesListResponse>(`/api/machines?${query}`);
+  return request<MachinesListResponse>(`/api/machines?${query.toString()}`);
 }
 
 export function fetchMachineSlots(machineUuid: string) {
