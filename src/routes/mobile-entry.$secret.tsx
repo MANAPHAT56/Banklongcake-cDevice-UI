@@ -374,13 +374,11 @@ function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
   const product = slot.product;
   const outOfStock = product != null && slot.stock_quantity === 0;
 
-  const borderCls = !product
-    ? "border-dashed border-secondary/60 bg-secondary/20"
-    : outOfStock
-      ? "border-destructive/30 bg-destructive/5"
-      : slot.stock_quantity <= 2
-        ? "border-accent/40 bg-accent/5"
-        : "border-secondary/50 bg-card";
+const borderCls = !product
+  ? "border-dashed border-secondary/60 bg-secondary/20"
+  : outOfStock
+    ? "border-destructive/30 bg-destructive/5"
+    : "border-secondary/50 bg-card"; // ← ต้องมี fallback
 
   return (
     <button
@@ -485,9 +483,9 @@ function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }
   const product = slot?.product;
   const outOfStock = product != null && (slot?.stock_quantity ?? 0) === 0;
 
- const borderCls = outOfStock
-    ? "border-destructive/30 bg-destructive/5"
-    : "border-secondary/50 bg-card";
+const borderCls = outOfStock
+  ? "border-destructive/30 bg-destructive/5"
+  : "border-secondary/50 bg-card";
 
   return (
     <div className={`rounded-3xl border-2 p-4 shadow-card ${borderCls}`}>
