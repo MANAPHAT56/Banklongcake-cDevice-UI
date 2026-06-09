@@ -40,12 +40,11 @@ export function usePaymentWebSocket(
       setConnectionError(null);
       
       // 1. ส่งข้อมูลเพื่อลงทะเบียนเชื่อมต่อตามปกติ
-      ws.send(
-        JSON.stringify({
-          action: "subscribe",
-          machine_uuid: machineUuid,
-        }),
-      );
+     ws.send(JSON.stringify({
+  action: "subscribe",
+  machine_uuid: machineUuid,
+  transaction_id: transactionId, // เพิ่มบรรทัดนี้
+}));
 
       // 2. เริ่มทำงานระบบ Heartbeat ส่ง 'ping' ไปหาเซิร์ฟเวอร์เป็นระยะ
       stopHeartbeat(); // เคลียร์ของเก่าก่อนเพื่อความปลอดภัย
