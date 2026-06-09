@@ -119,7 +119,7 @@ function MobileEntryPage() {
         return prev;
       });
     } else if (paymentStatus === "INVALIDATED") {
-      setError("ขออภัย สินค้าในตู้อาจมีการเปลี่ยนแปลง กรุณาสแกน QR ใหม่ที่หน้าตู้");
+      setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
       setView("expired");
     }
   }, [paymentStatus]);
