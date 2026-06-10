@@ -150,6 +150,7 @@ function MobileEntryPage() {
     void load();
   }, [load]);
 
+  // ── FIX: อัปเดต selectedSlot เฉพาะเมื่อ user ยังอยู่กับสินค้าเดิม (ตรงกับ transaction) ──
   const syncCurrentSession = useCallback(async () => {
     if (!session || view === "loading" || view === "success" || view === "expired") return;
 
@@ -157,12 +158,21 @@ function MobileEntryPage() {
       const current = await fetchCurrentMobileSession();
       setSession(current);
 
-      const transactionSlot =
-        current.slots.find((slot) => Number(slot.slot_number) === Number(current.transaction?.slot_number)) ??
-        null;
-      if (transactionSlot) {
-        setSelectedSlot(transactionSlot);
+      // อัปเดต selectedSlot ตาม transaction เฉพาะกรณีที่ user ยังไม่ได้เลือกสินค้าใหม่
+      // (วัดจาก slot_number ที่เลือกอยู่ตรงกับ transaction ปัจจุบัน)
+      const isOnOriginalSlot =
+        Number(selectedSlot?.slot_number) === Number(current.transaction?.slot_number);
+
+      if (isOnOriginalSlot) {
+        const transactionSlot =
+          current.slots.find(
+            (slot) => Number(slot.slot_number) === Number(current.transaction?.slot_number),
+          ) ?? null;
+        if (transactionSlot) {
+          setSelectedSlot(transactionSlot);
+        }
       }
+      // ถ้า user เลือก slot ใหม่แล้ว → ไม่แตะ selectedSlot เพื่อไม่ให้ polling override
 
       const status = normalizePaymentStatus(current.transaction?.payment_status ?? current.payment?.status);
       if (status === "SUCCEEDED" || current.completed_at) {
@@ -174,7 +184,7 @@ function MobileEntryPage() {
     } catch {
       // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
     }
-  }, [session, view]);
+  }, [session, view, selectedSlot]); // ← เพิ่ม selectedSlot ใน deps
 
   useEffect(() => {
     if (!session || (view !== "checkout" && view !== "switching" && view !== "paying")) return;
@@ -686,4 +696,4 @@ function ExpiredState({ message }: { message?: string | null }) {
       </div>
     </div>
   );
-} 
+}
