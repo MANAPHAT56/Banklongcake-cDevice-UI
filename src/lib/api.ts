@@ -35,15 +35,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (!response.ok || payload.success === false) {
     const message = payload.error?.message ?? payload.message ?? `Request failed (${response.status})`;
-    const error = new Error(message) as Error & { code?: string; status?: number ; retryAfter?: number };
-    error.code = payload.error?.code;
+    const error = new Error(message) as Error & { status?: number; code?: string };
     error.status = response.status;
-   error.retryAfter = payload.retryAfter;  
+    error.code = payload.error?.code;
     throw error;
   }
 
   return payload.data as T;
 }
+
 export function fetchMobileSessionBySecret(secret: string) {
   return request<MobileSessionResponse>(
     `/api/mobile/entry/${encodeURIComponent(secret)}`,

@@ -10,7 +10,6 @@ function resolveHttpBase() {
   return typeof window !== "undefined" ? window.location.origin : "";
 }
 
-
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${resolveHttpBase()}${path}`, {
     headers: {
@@ -18,22 +17,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       ...(options.headers ?? {}),
     },
     ...options,
-    credentials: "include",
   });
 
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok || payload.success === false) {
-    const message = payload.error?.message ?? payload.message ?? `Request failed (${response.status})`;
-    const error = new Error(message) as Error & { code?: string; status?: number ; retryAfter?: number };
+    const message = payload.error?.message ?? payload.message ?? `คำขอล้มเหลว (${response.status})`;
+    const error = new Error(message) as Error & { code?: string; status?: number };
     error.code = payload.error?.code;
     error.status = response.status;
-   error.retryAfter = payload.retryAfter;  
     throw error;
   }
 
   return payload.data as T;
 }
+
 export function fetchProducts(params?: {
   page?: number;
   limit?: number;
