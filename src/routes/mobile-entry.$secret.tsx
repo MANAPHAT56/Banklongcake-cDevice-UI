@@ -93,7 +93,6 @@ function MobileEntryPage() {
   const [view, setView] = useState<ViewState>("loading");
   const [error, setError] = useState<string | null>(null);
   const [successSeconds, setSuccessSeconds] = useState(10);
-  // ✅ ใหม่: เปิด polling เฉพาะตอนที่ QR ถูกสร้างสำเร็จแล้วเท่านั้น
   const [paymentPollingEnabled, setPaymentPollingEnabled] = useState(false);
 
   const machineUuid = session?.machine?.machine_uuid ?? null;
@@ -171,9 +170,9 @@ function MobileEntryPage() {
     }
   }, [session, view]);
 
-  // ✅ ใหม่: poll เฉพาะเมื่อ paymentPollingEnabled = true และ view = "paying"
+  // poll เมื่อ paymentPollingEnabled = true และ view เป็น "paying" หรือ "checkout" (กรณีจ่ายผ่านตู้)
   useEffect(() => {
-    if (!session || !paymentPollingEnabled || view !== "paying") {
+    if (!session || !paymentPollingEnabled || (view !== "paying" && view !== "checkout")) {
       return;
     }
 
@@ -243,6 +242,7 @@ function MobileEntryPage() {
       if (session && (view === "switching" || view === "paying" || view === "checkout")) {
         selectPaymentChannel("mobile").catch(() => {});
       }
+      setPaymentPollingEnabled(false);
       setView("catalog");
       return;
     }
@@ -265,7 +265,8 @@ function MobileEntryPage() {
       }
 
       await selectPaymentChannel("kiosk");
-      // ✅ ไม่ต้อง setPaymentPollingEnabled(true) — การจ่ายเกิดที่ตู้
+      // เปิด polling หลัง API สำเร็จ — รอการจ่ายเงินที่ตู้
+      setPaymentPollingEnabled(true);
       setView("checkout");
     } catch (err) {
       setError(err instanceof Error ? err.message : th.switchToKioskFailed);
@@ -300,7 +301,7 @@ function MobileEntryPage() {
         return;
       }
       
-      // ✅ QR มาแล้ว → เปิด polling แล้วค่อยเปลี่ยน view
+      // QR มาแล้ว → เปิด polling แล้วค่อยเปลี่ยน view
       setPaymentPollingEnabled(true);
       setView("paying");
     } catch (err) {
