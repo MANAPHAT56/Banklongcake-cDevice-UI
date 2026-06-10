@@ -93,6 +93,8 @@ function MobileEntryPage() {
   const [view, setView] = useState<ViewState>("loading");
   const [error, setError] = useState<string | null>(null);
   const [successSeconds, setSuccessSeconds] = useState(10);
+  // ✅ ใหม่: เปิด polling เฉพาะตอนที่ QR ถูกสร้างสำเร็จแล้วเท่านั้น
+  const [paymentPollingEnabled, setPaymentPollingEnabled] = useState(false);
 
   const machineUuid = session?.machine?.machine_uuid ?? null;
   const slots = useMachineSlots(machineUuid);
@@ -119,7 +121,6 @@ function MobileEntryPage() {
     try {
       const result = await fetchMobileSessionBySecret(secret);
       const transactionSlot =
-        // ✅ แก้บั๊ก Type Mismatch ตอนโหลดครั้งแรก
         result.slots.find((slot) => Number(slot.slot_number) === Number(result.transaction?.slot_number)) ??
         result.slots.find((slot) => slot.product && slot.stock_quantity > 0) ??
         null;
@@ -158,8 +159,10 @@ function MobileEntryPage() {
 
       const status = normalizePaymentStatus(current.transaction?.payment_status ?? current.payment?.status);
       if (status === "SUCCEEDED" || current.completed_at) {
+        setPaymentPollingEnabled(false);
         setView("success");
       } else if (status === "FAILED" || status === "CANCELLED") {
+        setPaymentPollingEnabled(false);
         setError(th.paymentNotCompleted);
         setView("checkout");
       }
@@ -168,10 +171,14 @@ function MobileEntryPage() {
     }
   }, [session, view]);
 
+  // ✅ ใหม่: poll เฉพาะเมื่อ paymentPollingEnabled = true และ view = "paying"
   useEffect(() => {
-    if (!session || (view !== "checkout" && view !== "switching" && view !== "paying")) return;
+    if (!session || !paymentPollingEnabled || view !== "paying") {
+      return;
+    }
 
     void syncCurrentSession();
+
     const interval = window.setInterval(() => {
       void syncCurrentSession();
     }, PAYMENT_STATUS_POLL_MS);
@@ -190,20 +197,23 @@ function MobileEntryPage() {
       window.removeEventListener("focus", syncCurrentSession);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [session, syncCurrentSession, view]);
+  }, [session, paymentPollingEnabled, syncCurrentSession, view]);
 
   useEffect(() => {
     if (paymentStatus === "SUCCEEDED") {
+      setPaymentPollingEnabled(false);
       setView((prev) => (prev !== "success" ? "success" : prev));
     } else if (paymentStatus === "FAILED" || paymentStatus === "CANCELLED") {
       setView((prev) => {
         if (prev === "switching" || prev === "paying" || prev === "checkout") {
+          setPaymentPollingEnabled(false);
           setError(th.paymentNotCompleted);
           return "checkout";
         }
         return prev;
       });
     } else if (paymentStatus === "INVALIDATED") {
+      setPaymentPollingEnabled(false);
       setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
       setView("expired");
     }
@@ -247,17 +257,16 @@ function MobileEntryPage() {
     setError(null);
 
     try {
-      // ✅ แก้บั๊ก Type Mismatch เพื่อเช็คให้ชัวร์ว่าลูกค้าเปลี่ยนสินค้าจริงๆ ไหม
       const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
 
       if (!isOriginalSlot) {
-        // ถ้ายืนยันว่าเปลี่ยนสินค้าจริงๆ ถึงจะยิงอัปเดตสล็อต
         const updated = await updateCheckoutSlot(selectedSlot.slot_number);
         setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
       }
 
       await selectPaymentChannel("kiosk");
-      setView("checkout"); 
+      // ✅ ไม่ต้อง setPaymentPollingEnabled(true) — การจ่ายเกิดที่ตู้
+      setView("checkout");
     } catch (err) {
       setError(err instanceof Error ? err.message : th.switchToKioskFailed);
       if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
@@ -274,7 +283,6 @@ function MobileEntryPage() {
     setView("switching");
 
     try {
-      // ✅ แก้บั๊ก Type Mismatch เหมือนเดิม
       const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
 
       if (!isOriginalSlot) {
@@ -292,6 +300,8 @@ function MobileEntryPage() {
         return;
       }
       
+      // ✅ QR มาแล้ว → เปิด polling แล้วค่อยเปลี่ยน view
+      setPaymentPollingEnabled(true);
       setView("paying");
     } catch (err) {
       setError(err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้");
@@ -316,7 +326,6 @@ function MobileEntryPage() {
   }
 
   const selectedProduct = selectedSlot?.product;
-  // ✅ แก้บั๊ก Type Mismatch เพื่อให้ดึงราคาได้ถูกต้อง
   const isOriginalSlot = Number(selectedSlot?.slot_number) === Number(session.transaction?.slot_number);
   const amount = isOriginalSlot ? (session.transaction?.amount ?? selectedProduct?.price ?? 0) : (selectedProduct?.price ?? 0);
 
@@ -461,11 +470,11 @@ function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
   const product = slot.product;
   const outOfStock = product != null && slot.stock_quantity === 0;
 
-const borderCls = !product
-  ? "border-dashed border-secondary/60 bg-secondary/20"
-  : outOfStock
-    ? "border-destructive/30 bg-destructive/5"
-    : "border-secondary/50 bg-card"; // ← ต้องมี fallback
+  const borderCls = !product
+    ? "border-dashed border-secondary/60 bg-secondary/20"
+    : outOfStock
+      ? "border-destructive/30 bg-destructive/5"
+      : "border-secondary/50 bg-card";
 
   return (
     <button
@@ -473,7 +482,6 @@ const borderCls = !product
       onClick={onClick}
       className={`flex flex-col rounded-2xl border-2 text-left transition active:scale-[0.98] overflow-hidden ${borderCls}`}
     >
-      {/* ── square image area ── */}
       {product ? (
         <div className="relative w-full aspect-square">
           <CakeImage
@@ -494,7 +502,6 @@ const borderCls = !product
         </div>
       )}
 
-      {/* ── product info ── */}
       {product && (
         <div className="p-3 flex flex-col gap-0.5">
           <p className="truncate font-display text-sm font-bold text-foreground leading-tight">
@@ -570,9 +577,9 @@ function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }
   const product = slot?.product;
   const outOfStock = product != null && (slot?.stock_quantity ?? 0) === 0;
 
-const borderCls = outOfStock
-  ? "border-destructive/30 bg-destructive/5"
-  : "border-secondary/50 bg-card";
+  const borderCls = outOfStock
+    ? "border-destructive/30 bg-destructive/5"
+    : "border-secondary/50 bg-card";
 
   return (
     <div className={`rounded-3xl border-2 p-4 shadow-card ${borderCls}`}>
