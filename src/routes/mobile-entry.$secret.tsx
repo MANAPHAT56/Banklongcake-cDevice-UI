@@ -15,12 +15,13 @@ import { MobileShell } from "@/components/MobileShell";
 import { ProductDetailModal } from "@/components/ProductDetailModal";
 import { StatusBlock } from "@/components/StatusBlock";
 import { CakeImage } from "@/components/CakeImage";
-import { 
+import { RateLimitModalWeb } from "@/components/RateLimitModalWeb";
+import {
   fetchCurrentMobileSession,
-  fetchMobileSessionBySecret, 
-  selectPaymentChannel, 
-  payCheckout, 
-  updateCheckoutSlot 
+  fetchMobileSessionBySecret,
+  selectPaymentChannel,
+  payCheckout,
+  updateCheckoutSlot,
 } from "@/lib/api";
 import { usePaymentWebSocket } from "@/hooks/usePaymentWebSocket";
 import { useMachineSlots } from "@/hooks/useMachineSlots";
@@ -49,6 +50,9 @@ type ViewState =
   | "paying"
   | "success"
   | "expired";
+
+/** Which button triggered the rate-limited request — used to retry the same action */
+type RateLimitedAction = "mobile" | "kiosk" | null;
 
 const PAYMENT_STATUS_POLL_MS = Math.max(
   1000,
@@ -94,6 +98,11 @@ function MobileEntryPage() {
   const [error, setError] = useState<string | null>(null);
   const [successSeconds, setSuccessSeconds] = useState(10);
 
+  // ── rate limit state ──
+  const [rateLimited, setRateLimited] = useState(false);
+  const [rateLimitRetryAfter, setRateLimitRetryAfter] = useState(30);
+  const [rateLimitedAction, setRateLimitedAction] = useState<RateLimitedAction>(null);
+
   const machineUuid = session?.machine?.machine_uuid ?? null;
   const slots = useMachineSlots(machineUuid);
   const isMachineUnavailable =
@@ -119,7 +128,6 @@ function MobileEntryPage() {
     try {
       const result = await fetchMobileSessionBySecret(secret);
       const transactionSlot =
-        // ✅ แก้บั๊ก Type Mismatch ตอนโหลดครั้งแรก
         result.slots.find((slot) => Number(slot.slot_number) === Number(result.transaction?.slot_number)) ??
         result.slots.find((slot) => slot.product && slot.stock_quantity > 0) ??
         null;
@@ -241,26 +249,37 @@ function MobileEntryPage() {
     }
   }
 
+  // ── shared rate limit handler ──
+  function handleRateLimitError(err: unknown, action: RateLimitedAction) {
+    const e = err as Error & { status?: number; code?: string; retryAfter?: number };
+    if (e.status === 429 || e.code === "RATE_LIMIT_EXCEEDED") {
+      setRateLimitRetryAfter(e.retryAfter ?? 30);
+      setRateLimitedAction(action);
+      setRateLimited(true);
+      setView("checkout");
+      return true;
+    }
+    return false;
+  }
+
   async function handleSwitchToKiosk() {
     if (!session || !selectedSlot) return;
     setView("switching");
     setError(null);
 
     try {
-      // ✅ แก้บั๊ก Type Mismatch เพื่อเช็คให้ชัวร์ว่าลูกค้าเปลี่ยนสินค้าจริงๆ ไหม
       const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
-
       if (!isOriginalSlot) {
-        // ถ้ายืนยันว่าเปลี่ยนสินค้าจริงๆ ถึงจะยิงอัปเดตสล็อต
         const updated = await updateCheckoutSlot(selectedSlot.slot_number);
         setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
       }
-
       await selectPaymentChannel("kiosk");
-      setView("checkout"); 
+      setView("checkout");
     } catch (err) {
-      setError(err instanceof Error ? err.message : th.switchToKioskFailed);
-      if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
+      if (handleRateLimitError(err, "kiosk")) return;
+      const e = err as Error & { message?: string };
+      setError(e.message ?? th.switchToKioskFailed);
+      if (e.message === th.paymentNotCompleted || e.message?.includes("กรุณาสแกน")) {
         setView("expired");
       } else {
         setView("checkout");
@@ -274,27 +293,25 @@ function MobileEntryPage() {
     setView("switching");
 
     try {
-      // ✅ แก้บั๊ก Type Mismatch เหมือนเดิม
       const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
-
       if (!isOriginalSlot) {
         const updated = await updateCheckoutSlot(selectedSlot.slot_number);
         setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
       }
-      
       await selectPaymentChannel("mobile");
       const result = await payCheckout();
       setCheckoutResult(result);
-      
+
       if (!result.promptpay?.image_url_png && !result.promptpay?.image_url_svg) {
         setError(th.promptPayUnavailable);
         setView("checkout");
         return;
       }
-      
       setView("paying");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้");
+      if (handleRateLimitError(err, "mobile")) return;
+      const e = err as Error & { message?: string };
+      setError(e.message ?? "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้");
       setView("checkout");
     }
   }
@@ -316,7 +333,6 @@ function MobileEntryPage() {
   }
 
   const selectedProduct = selectedSlot?.product;
-  // ✅ แก้บั๊ก Type Mismatch เพื่อให้ดึงราคาได้ถูกต้อง
   const isOriginalSlot = Number(selectedSlot?.slot_number) === Number(session.transaction?.slot_number);
   const amount = isOriginalSlot ? (session.transaction?.amount ?? selectedProduct?.price ?? 0) : (selectedProduct?.price ?? 0);
 
@@ -339,10 +355,10 @@ function MobileEntryPage() {
       ) : view === "paying" ? (
         <section className="flex flex-1 flex-col gap-4">
           <OrderSummary slot={selectedSlot} amount={amount} />
-          <PromptPayPaymentState 
-            session={session} 
-            checkoutResult={checkoutResult} 
-            connectionError={connectionError} 
+          <PromptPayPaymentState
+            session={session}
+            checkoutResult={checkoutResult}
+            connectionError={connectionError}
           />
         </section>
       ) : view === "checkout" || view === "switching" ? (
@@ -430,6 +446,18 @@ function MobileEntryPage() {
         onBuy={() => setView("checkout")}
       />
 
+      {/* ── Rate limit modal ── */}
+      <RateLimitModalWeb
+        open={rateLimited}
+        onClose={() => setRateLimited(false)}
+        onRetry={() => {
+          setRateLimited(false);
+          if (rateLimitedAction === "mobile") void handlePayOnline();
+          else if (rateLimitedAction === "kiosk") void handleSwitchToKiosk();
+        }}
+        cooldownSeconds={rateLimitRetryAfter}
+      />
+
       {/* ── Machine unavailable blocking overlay ── */}
       {isMachineUnavailable && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-md">
@@ -456,16 +484,16 @@ function MobileEntryPage() {
   );
 }
 
-/* ── SlotCard: square image + info below ── */
+/* ── SlotCard ── */
 function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
   const product = slot.product;
   const outOfStock = product != null && slot.stock_quantity === 0;
 
-const borderCls = !product
-  ? "border-dashed border-secondary/60 bg-secondary/20"
-  : outOfStock
-    ? "border-destructive/30 bg-destructive/5"
-    : "border-secondary/50 bg-card"; // ← ต้องมี fallback
+  const borderCls = !product
+    ? "border-dashed border-secondary/60 bg-secondary/20"
+    : outOfStock
+      ? "border-destructive/30 bg-destructive/5"
+      : "border-secondary/50 bg-card";
 
   return (
     <button
@@ -473,7 +501,6 @@ const borderCls = !product
       onClick={onClick}
       className={`flex flex-col rounded-2xl border-2 text-left transition active:scale-[0.98] overflow-hidden ${borderCls}`}
     >
-      {/* ── square image area ── */}
       {product ? (
         <div className="relative w-full aspect-square">
           <CakeImage
@@ -494,7 +521,6 @@ const borderCls = !product
         </div>
       )}
 
-      {/* ── product info ── */}
       {product && (
         <div className="p-3 flex flex-col gap-0.5">
           <p className="truncate font-display text-sm font-bold text-foreground leading-tight">
@@ -570,9 +596,9 @@ function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }
   const product = slot?.product;
   const outOfStock = product != null && (slot?.stock_quantity ?? 0) === 0;
 
-const borderCls = outOfStock
-  ? "border-destructive/30 bg-destructive/5"
-  : "border-secondary/50 bg-card";
+  const borderCls = outOfStock
+    ? "border-destructive/30 bg-destructive/5"
+    : "border-secondary/50 bg-card";
 
   return (
     <div className={`rounded-3xl border-2 p-4 shadow-card ${borderCls}`}>
@@ -660,4 +686,4 @@ function ExpiredState({ message }: { message?: string | null }) {
       </div>
     </div>
   );
-}
+} 
