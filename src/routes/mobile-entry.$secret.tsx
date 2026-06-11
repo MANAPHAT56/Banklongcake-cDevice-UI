@@ -61,6 +61,9 @@ function normalizePaymentStatus(status: string | null | undefined) {
   if (normalized === "SUCCEEDED" || normalized === "SUCCESS" || normalized === "PAID") return "SUCCEEDED";
   if (normalized === "FAILED" || normalized === "PAYMENT_FAILED") return "FAILED";
   if (normalized === "CANCELED") return "CANCELLED";
+   if (normalized === "EXPIRED") {
+  return "EXPIRED";
+}
   return normalized;
 }
 
@@ -164,7 +167,11 @@ function MobileEntryPage() {
         setPaymentPollingEnabled(false);
         setError(th.paymentNotCompleted);
         setView("checkout");
-      }
+      }else if (status === "EXPIRED") {
+  setPaymentPollingEnabled(false);
+  setError(th.sessionExpired);
+  setView("expired");
+}
     } catch {
       // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
     }
@@ -224,7 +231,11 @@ function MobileEntryPage() {
         setError(null);
         // stay ที่ checkout ให้ user เลือกวิธีจ่ายใหม่ได้
       }
-    }
+    }else if (paymentStatus === "EXPIRED") {
+  setPaymentPollingEnabled(false);
+  setError(th.sessionExpired);
+  setView("expired");
+}
   }, [paymentStatus, view, paymentPollingEnabled]);
 
   useEffect(() => {
