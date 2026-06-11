@@ -15,14 +15,15 @@ import { MobileShell } from "@/components/MobileShell";
 import { ProductDetailModal } from "@/components/ProductDetailModal";
 import { StatusBlock } from "@/components/StatusBlock";
 import { CakeImage } from "@/components/CakeImage";
-import { 
+import {
   fetchCurrentMobileSession,
-  fetchMobileSessionBySecret, 
-  selectPaymentChannel, 
-  payCheckout, 
-  updateCheckoutSlot 
+  fetchMobileSessionBySecret,
+  selectPaymentChannel,
+  payCheckout,
+  updateCheckoutSlot,
 } from "@/lib/api";
 import { usePaymentWebSocket } from "@/hooks/usePaymentWebSocket";
+import type { PaymentEvent } from "@/hooks/usePaymentWebSocket";
 import { useMachineSlots } from "@/hooks/useMachineSlots";
 import { th } from "@/i18n/th";
 import type { ApiSlot, CheckoutResult, MobileSessionResponse } from "@/types/api";
@@ -40,6 +41,8 @@ export const Route = createFileRoute("/mobile-entry/$secret")({
   component: MobileEntryPage,
 });
 
+// ─── types ────────────────────────────────────────────────────────────────────
+
 type ViewState =
   | "loading"
   | "catalog"
@@ -50,15 +53,20 @@ type ViewState =
   | "success"
   | "expired";
 
+// ─── constants ────────────────────────────────────────────────────────────────
+
 const PAYMENT_STATUS_POLL_MS = Math.max(
   1000,
   Number.parseInt(import.meta.env.VITE_PAYMENT_STATUS_POLL_MS ?? "3000", 10),
 );
 
+// ─── helpers ──────────────────────────────────────────────────────────────────
+
 function normalizePaymentStatus(status: string | null | undefined) {
   if (!status) return null;
   const normalized = status.toUpperCase();
-  if (normalized === "SUCCEEDED" || normalized === "SUCCESS" || normalized === "PAID") return "SUCCEEDED";
+  if (normalized === "SUCCEEDED" || normalized === "SUCCESS" || normalized === "PAID")
+    return "SUCCEEDED";
   if (normalized === "FAILED" || normalized === "PAYMENT_FAILED") return "FAILED";
   if (normalized === "CANCELED") return "CANCELLED";
   if (normalized === "EXPIRED") return "EXPIRED";
@@ -85,14 +93,18 @@ function applyCheckoutUpdate(
   };
 }
 
+// ─── page component ───────────────────────────────────────────────────────────
+
 function MobileEntryPage() {
   const { secret } = Route.useParams();
   const navigate = useNavigate();
+
   const [session, setSession] = useState<MobileSessionResponse | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<ApiSlot | null>(null);
   const [checkoutResult, setCheckoutResult] = useState<CheckoutResult | null>(null);
   const [view, setView] = useState<ViewState>("loading");
   const [error, setError] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [successSeconds, setSuccessSeconds] = useState(10);
   const [paymentPollingEnabled, setPaymentPollingEnabled] = useState(false);
 
@@ -103,16 +115,95 @@ function MobileEntryPage() {
     (slots.data.machine.status !== "ACTIVE" || !slots.data.machine.is_online);
 
   const transactionId = session?.transaction_id;
-  const { paymentStatus, connectionError, kioskCheckoutPayload } = usePaymentWebSocket(
-    session?.machine?.machine_uuid,
-    transactionId,
-    Boolean(session && view !== "expired" && view !== "success"),
+
+  // ─── WebSocket event handler ─────────────────────────────────────────────
+  // ใช้ useRef pattern ผ่านตัว hook เอง — ไม่มี paymentStatus state อีกต่อไป
+  // ทุก event ถูก handle ทันทีแล้วจบ ไม่มีค้างใน state ให้ effect อื่นไป react ซ้ำ
+  const handlePaymentEvent = useCallback(
+    (event: PaymentEvent) => {
+      // reset connection error ทุกครั้งที่มี event ปกติเข้ามา
+      if (event.type !== "CONNECTION_ERROR") {
+        setConnectionError(null);
+      }
+
+      // ── CONNECTION_ERROR ───────────────────────────────────────────────
+      if (event.type === "CONNECTION_ERROR") {
+        setConnectionError(event.message);
+        return;
+      }
+
+      // ── KIOSK_CHECKOUT ─────────────────────────────────────────────────
+      // ตู้เริ่ม checkout ใหม่ขณะ mobile กำลังแสดง PromptPay หรือหน้า checkout อยู่
+      // → ล้าง QR เก่า แล้วกลับหน้า catalog โดยตรง ไม่ต้องรอ API
+      if (event.type === "KIOSK_CHECKOUT") {
+        if (view !== "paying" && view !== "checkout") return;
+        setPaymentPollingEnabled(false);
+        setError(null);
+        setCheckoutResult(null);
+        setView("catalog");
+        return;
+      }
+
+      // ── STATUS ─────────────────────────────────────────────────────────
+      const { status } = event;
+
+      if (status === "SUCCEEDED") {
+        setPaymentPollingEnabled(false);
+        setView((prev) => (prev !== "success" ? "success" : prev));
+        return;
+      }
+
+      if (status === "FAILED" || status === "CANCELLED") {
+        setView((prev) => {
+          if (
+            prev === "switching" ||
+            prev === "paying" ||
+            prev === "checkout"
+          ) {
+            setPaymentPollingEnabled(false);
+            setError(th.paymentNotCompleted);
+            return "checkout";
+          }
+          return prev;
+        });
+        return;
+      }
+
+      if (status === "INVALIDATED") {
+        setPaymentPollingEnabled(false);
+        setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
+        setView("expired");
+        return;
+      }
+
+      if (status === "KIOSK_SWITCH_CANCELLED") {
+        if (view === "checkout" && paymentPollingEnabled) {
+          setPaymentPollingEnabled(false);
+          setError(null);
+        }
+        return;
+      }
+
+      if (status === "EXPIRED") {
+        setPaymentPollingEnabled(false);
+        setError(th.sessionExpired);
+        setView("expired");
+        return;
+      }
+    },
+    // view และ paymentPollingEnabled ต้องอยู่ใน deps
+    // แต่ hook จัดการ ref ให้ → WS จะไม่ reconnect เมื่อ callback reference เปลี่ยน
+    [view, paymentPollingEnabled],
   );
 
-  const activeSlots = useMemo(
-    () => session?.slots.filter((slot) => slot.product && slot.stock_quantity > 0) ?? [],
-    [session],
+  usePaymentWebSocket(
+    machineUuid,
+    transactionId,
+    Boolean(session && view !== "expired" && view !== "success"),
+    handlePaymentEvent,
   );
+
+  // ─── load session ────────────────────────────────────────────────────────
 
   const load = useCallback(async () => {
     setView((prev) => (prev === "catalog" || prev === "expired" ? "loading" : prev));
@@ -121,7 +212,10 @@ function MobileEntryPage() {
     try {
       const result = await fetchMobileSessionBySecret(secret);
       const transactionSlot =
-        result.slots.find((slot) => Number(slot.slot_number) === Number(result.transaction?.slot_number)) ??
+        result.slots.find(
+          (slot) =>
+            Number(slot.slot_number) === Number(result.transaction?.slot_number),
+        ) ??
         result.slots.find((slot) => slot.product && slot.stock_quantity > 0) ??
         null;
 
@@ -130,7 +224,10 @@ function MobileEntryPage() {
       setView((prev) => (prev === "loading" ? "catalog" : prev));
     } catch (err) {
       const apiError = err as Error & { status?: number; code?: string };
-      if (apiError.status === 410 || apiError.code === "MOBILE_SESSION_EXPIRED") {
+      if (
+        apiError.status === 410 ||
+        apiError.code === "MOBILE_SESSION_EXPIRED"
+      ) {
         setView("expired");
         return;
       }
@@ -143,21 +240,42 @@ function MobileEntryPage() {
     void load();
   }, [load]);
 
+  // ─── sync session (HTTP polling fallback) ────────────────────────────────
+
   const syncCurrentSession = useCallback(async () => {
-    if (!session || view === "loading" || view === "success" || view === "expired") return;
+    if (
+      !session ||
+      view === "loading" ||
+      view === "success" ||
+      view === "expired"
+    )
+      return;
 
     try {
       const current = await fetchCurrentMobileSession();
       setSession(current);
 
       const transactionSlot =
-        current.slots.find((slot) => Number(slot.slot_number) === Number(current.transaction?.slot_number)) ??
-        null;
-      if (transactionSlot && (view === "checkout" || view === "switching" || view === "paying" || !selectedSlot)) {
+        current.slots.find(
+          (slot) =>
+            Number(slot.slot_number) ===
+            Number(current.transaction?.slot_number),
+        ) ?? null;
+
+      if (
+        transactionSlot &&
+        (view === "checkout" ||
+          view === "switching" ||
+          view === "paying" ||
+          !selectedSlot)
+      ) {
         setSelectedSlot(transactionSlot);
       }
 
-      const status = normalizePaymentStatus(current.transaction?.payment_status ?? current.payment?.status);
+      const status = normalizePaymentStatus(
+        current.transaction?.payment_status ?? current.payment?.status,
+      );
+
       if (status === "SUCCEEDED" || current.completed_at) {
         setPaymentPollingEnabled(false);
         setView("success");
@@ -171,13 +289,18 @@ function MobileEntryPage() {
         setView("expired");
       }
     } catch {
-      // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
+      // WebSocket เป็น fast-path อยู่แล้ว polling นี้เป็นแค่ fallback
+      // สำหรับ mobile browser ที่ sleep แล้ว WS disconnect
     }
   }, [session, view, selectedSlot]);
 
-  // poll เมื่อ paymentPollingEnabled = true และ view เป็น "paying" หรือ "checkout"
+  // poll เฉพาะเมื่อ paymentPollingEnabled = true และ view เป็น paying หรือ checkout
   useEffect(() => {
-    if (!session || !paymentPollingEnabled || (view !== "paying" && view !== "checkout")) {
+    if (
+      !session ||
+      !paymentPollingEnabled ||
+      (view !== "paying" && view !== "checkout")
+    ) {
       return;
     }
 
@@ -203,54 +326,14 @@ function MobileEntryPage() {
     };
   }, [session, paymentPollingEnabled, syncCurrentSession, view]);
 
-  useEffect(() => {
-    if (paymentStatus === "SUCCEEDED") {
-      setPaymentPollingEnabled(false);
-      setView((prev) => (prev !== "success" ? "success" : prev));
-    } else if (paymentStatus === "FAILED" || paymentStatus === "CANCELLED") {
-      setView((prev) => {
-        if (prev === "switching" || prev === "paying" || prev === "checkout") {
-          setPaymentPollingEnabled(false);
-          setError(th.paymentNotCompleted);
-          return "checkout";
-        }
-        return prev;
-      });
-    } else if (paymentStatus === "INVALIDATED") {
-      setPaymentPollingEnabled(false);
-      setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
-      setView("expired");
-    } else if (paymentStatus === "KIOSK_SWITCH_CANCELLED") {
-      if (view === "checkout" && paymentPollingEnabled) {
-        setPaymentPollingEnabled(false);
-        setError(null);
-      }
-    } else if (paymentStatus === "EXPIRED") {
-      setPaymentPollingEnabled(false);
-      setError(th.sessionExpired);
-      setView("expired");
-    }
-  }, [paymentStatus, view, paymentPollingEnabled]);
-
-  // KIOSK_CHECKOUT: ตู้เริ่ม checkout ใหม่ขณะที่ mobile กำลังแสดง PromptPay อยู่
-  // → ใช้ข้อมูลจาก payload โดยตรง ไม่ต้องรอ API เพื่อหลีกเลี่ยง race condition
-useEffect(() => {
-  if (paymentStatus !== "KIOSK_CHECKOUT") return;
-  if (view !== "paying" && view !== "checkout") return;  // เพิ่ม checkout ด้วย
-
-  setPaymentPollingEnabled(false);
-  setError(null);
-  setCheckoutResult(null);  // ล้าง QR เก่า
-
-  setView("catalog");  // กลับหน้าแรกเลย
-}, [paymentStatus, view]);
+  // ─── success countdown ───────────────────────────────────────────────────
 
   useEffect(() => {
     if (view !== "success") return;
 
     setSuccessSeconds(10);
     const countdown = window.setInterval(() => {
-      setSuccessSeconds((value) => Math.max(0, value - 1));
+      setSuccessSeconds((v) => Math.max(0, v - 1));
     }, 1000);
     const reset = window.setTimeout(() => {
       setView("expired");
@@ -264,11 +347,15 @@ useEffect(() => {
     };
   }, [view]);
 
+  // ─── actions ─────────────────────────────────────────────────────────────
+
   function handleBack() {
-    if (view === "checkout" || view === "switching" || view === "paying") {
-      if (session && (view === "switching" || view === "paying" || view === "checkout")) {
-        selectPaymentChannel("mobile").catch(() => {});
-      }
+    if (
+      view === "checkout" ||
+      view === "switching" ||
+      view === "paying"
+    ) {
+      selectPaymentChannel("mobile").catch(() => {});
       setPaymentPollingEnabled(false);
       setView("catalog");
       return;
@@ -285,14 +372,24 @@ useEffect(() => {
 
     try {
       const updated = await updateCheckoutSlot(selectedSlot.slot_number);
-      setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
+      setSession((prev) =>
+        prev
+          ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number)
+          : prev,
+      );
 
       await selectPaymentChannel("kiosk");
       setPaymentPollingEnabled(false);
       setView("checkout");
     } catch (err) {
-      setError(err instanceof Error ? err.message : th.switchToKioskFailed);
-      if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
+      setError(
+        err instanceof Error ? err.message : th.switchToKioskFailed,
+      );
+      if (
+        err instanceof Error &&
+        (err.message === th.paymentNotCompleted ||
+          err.message.includes("กรุณาสแกน"))
+      ) {
         setView("expired");
       } else {
         setView("checkout");
@@ -306,30 +403,43 @@ useEffect(() => {
     setView("switching");
 
     try {
-      const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
+      const isOriginalSlot =
+        Number(selectedSlot.slot_number) ===
+        Number(session.transaction?.slot_number);
 
       if (!isOriginalSlot) {
         const updated = await updateCheckoutSlot(selectedSlot.slot_number);
-        setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
+        setSession((prev) =>
+          prev
+            ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number)
+            : prev,
+        );
       }
-      
+
       await selectPaymentChannel("mobile");
       const result = await payCheckout();
       setCheckoutResult(result);
-      
-      if (!result.promptpay?.image_url_png && !result.promptpay?.image_url_svg) {
+
+      if (
+        !result.promptpay?.image_url_png &&
+        !result.promptpay?.image_url_svg
+      ) {
         setError(th.promptPayUnavailable);
         setView("checkout");
         return;
       }
-      
+
       setPaymentPollingEnabled(true);
       setView("paying");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้");
+      setError(
+        err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้",
+      );
       setView("checkout");
     }
   }
+
+  // ─── render ───────────────────────────────────────────────────────────────
 
   if (view === "loading") {
     return (
@@ -348,32 +458,42 @@ useEffect(() => {
   }
 
   const selectedProduct = selectedSlot?.product;
-  const isOriginalSlot = Number(selectedSlot?.slot_number) === Number(session.transaction?.slot_number);
-  const amount = isOriginalSlot ? (session.transaction?.amount ?? selectedProduct?.price ?? 0) : (selectedProduct?.price ?? 0);
+  const isOriginalSlot =
+    Number(selectedSlot?.slot_number) ===
+    Number(session.transaction?.slot_number);
+  const amount = isOriginalSlot
+    ? (session.transaction?.amount ?? selectedProduct?.price ?? 0)
+    : (selectedProduct?.price ?? 0);
 
   const shellPage =
     view === "catalog"
       ? { name: "catalog" as const }
       : {
           name: "detail" as const,
-          slotNumber: selectedSlot?.slot_number ?? session.transaction?.slot_number,
+          slotNumber:
+            selectedSlot?.slot_number ?? session.transaction?.slot_number,
         };
 
   return (
     <MobileShell
       machine={session.machine}
       page={shellPage}
-      onBack={view !== "catalog" && view !== "success" ? handleBack : undefined}
+      onBack={
+        view !== "catalog" && view !== "success" ? handleBack : undefined
+      }
     >
       {view === "success" ? (
-        <SuccessState seconds={successSeconds} onHome={() => setView("expired")} />
+        <SuccessState
+          seconds={successSeconds}
+          onHome={() => setView("expired")}
+        />
       ) : view === "paying" ? (
         <section className="flex flex-1 flex-col gap-4">
           <OrderSummary slot={selectedSlot} amount={amount} />
-          <PromptPayPaymentState 
-            session={session} 
-            checkoutResult={checkoutResult} 
-            connectionError={connectionError} 
+          <PromptPayPaymentState
+            session={session}
+            checkoutResult={checkoutResult}
+            connectionError={connectionError}
           />
         </section>
       ) : view === "checkout" || view === "switching" ? (
@@ -429,7 +549,9 @@ useEffect(() => {
               <p className="text-xs font-bold uppercase tracking-wide text-accent">
                 {th.availableAtKiosk}
               </p>
-              <h2 className="font-display text-xl font-bold text-foreground">{th.products}</h2>
+              <h2 className="font-display text-xl font-bold text-foreground">
+                {th.products}
+              </h2>
             </div>
             <span className="rounded-full bg-secondary px-3 py-1 text-xs font-bold text-accent">
               {th.inStock(activeSlots.length)}
@@ -486,6 +608,8 @@ useEffect(() => {
   );
 }
 
+// ─── sub-components ───────────────────────────────────────────────────────────
+
 function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
   const product = slot.product;
   const outOfStock = product != null && slot.stock_quantity === 0;
@@ -527,7 +651,9 @@ function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
           <p className="truncate font-display text-sm font-bold text-foreground leading-tight">
             {product.name}
           </p>
-          <p className="font-display text-base font-bold text-accent">฿{product.price}</p>
+          <p className="font-display text-base font-bold text-accent">
+            ฿{product.price}
+          </p>
           <p className="text-xs font-semibold mt-0.5">
             {outOfStock ? (
               <span className="text-destructive">หมดแล้ว</span>
@@ -553,8 +679,10 @@ function PromptPayPaymentState({
   connectionError?: string | null;
 }) {
   const promptPayImage =
-    checkoutResult?.promptpay?.image_url_png ?? checkoutResult?.promptpay?.image_url_svg ??
-    session.payment?.promptpay?.image_url_png ?? session.payment?.promptpay?.image_url_svg;
+    checkoutResult?.promptpay?.image_url_png ??
+    checkoutResult?.promptpay?.image_url_svg ??
+    session.payment?.promptpay?.image_url_png ??
+    session.payment?.promptpay?.image_url_svg;
 
   return (
     <div className="mt-auto rounded-3xl border-2 border-secondary bg-card p-5 text-center shadow-card">
@@ -579,21 +707,33 @@ function PromptPayPaymentState({
           </div>
         )}
       </div>
-      <p className="mt-4 text-sm font-semibold text-foreground/60">{th.waitingConfirmation}</p>
+      <p className="mt-4 text-sm font-semibold text-foreground/60">
+        {th.waitingConfirmation}
+      </p>
       <p className="mt-2 text-xs font-bold text-foreground/50">
         {th.transaction(
           session.transaction_id,
-          checkoutResult?.payment_status ?? session.transaction?.payment_status ?? "PENDING",
+          checkoutResult?.payment_status ??
+            session.transaction?.payment_status ??
+            "PENDING",
         )}
       </p>
       {connectionError && (
-        <p className="mt-3 text-sm font-bold text-destructive">{connectionError}</p>
+        <p className="mt-3 text-sm font-bold text-destructive">
+          {connectionError}
+        </p>
       )}
     </div>
   );
 }
 
-function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }) {
+function OrderSummary({
+  slot,
+  amount,
+}: {
+  slot: ApiSlot | null;
+  amount: number;
+}) {
   const product = slot?.product;
   const outOfStock = product != null && (slot?.stock_quantity ?? 0) === 0;
 
@@ -606,7 +746,9 @@ function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }
       <div className="flex items-center gap-4">
         <ProductImage slot={slot} large />
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-bold uppercase tracking-wide text-accent">{th.currentOrder}</p>
+          <p className="text-xs font-bold uppercase tracking-wide text-accent">
+            {th.currentOrder}
+          </p>
           <h2 className="mt-1 truncate font-display text-xl font-bold text-foreground">
             {slot?.product?.name ?? th.selectedProduct}
           </h2>
@@ -621,13 +763,21 @@ function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }
   );
 }
 
-function ProductImage({ slot, large = false }: { slot: ApiSlot | null; large?: boolean }) {
+function ProductImage({
+  slot,
+  large = false,
+}: {
+  slot: ApiSlot | null;
+  large?: boolean;
+}) {
   const size = large ? "size-20 rounded-2xl" : "size-14 rounded-xl";
   const image = slot?.product?.image_url;
 
   if (!image) {
     return (
-      <div className={`${size} grid shrink-0 place-items-center bg-secondary text-accent`}>
+      <div
+        className={`${size} grid shrink-0 place-items-center bg-secondary text-accent`}
+      >
         <Package size={large ? 28 : 22} />
       </div>
     );
@@ -642,7 +792,13 @@ function ProductImage({ slot, large = false }: { slot: ApiSlot | null; large?: b
   );
 }
 
-function SuccessState({ seconds, onHome }: { seconds: number; onHome: () => void }) {
+function SuccessState({
+  seconds,
+  onHome,
+}: {
+  seconds: number;
+  onHome: () => void;
+}) {
   return (
     <section className="grid flex-1 place-items-center text-center">
       <motion.div
@@ -682,8 +838,12 @@ function ExpiredState({ message }: { message?: string | null }) {
         <h1 className="mt-4 font-display text-2xl font-bold text-foreground">
           {th.sessionExpired}
         </h1>
-        <p className="mt-2 text-sm font-bold text-foreground/70">{th.sessionExpiredDesc}</p>
-        {message && <p className="mt-3 text-xs font-semibold text-destructive">{message}</p>}
+        <p className="mt-2 text-sm font-bold text-foreground/70">
+          {th.sessionExpiredDesc}
+        </p>
+        {message && (
+          <p className="mt-3 text-xs font-semibold text-destructive">{message}</p>
+        )}
       </div>
     </div>
   );
