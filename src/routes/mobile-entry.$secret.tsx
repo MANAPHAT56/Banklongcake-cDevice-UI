@@ -365,7 +365,7 @@ function MobileEntryPage() {
     }
   }
 
-  async function handleSwitchToKiosk() {
+ async function handleSwitchToKiosk() {
     if (!session || !selectedSlot) return;
     setView("switching");
     setError(null);
@@ -379,7 +379,8 @@ function MobileEntryPage() {
       );
 
       await selectPaymentChannel("kiosk");
-      setPaymentPollingEnabled(false);
+      // 👇 แก้ไขบรรทัดนี้ จาก false เป็น true
+      setPaymentPollingEnabled(true); 
       setView("checkout");
     } catch (err) {
       setError(
