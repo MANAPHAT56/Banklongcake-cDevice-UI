@@ -272,30 +272,27 @@ function MobileEntryPage() {
   }
 
   async function handleSwitchToKiosk() {
-    if (!session || !selectedSlot) return;
-    setView("switching");
-    setError(null);
+  if (!session || !selectedSlot) return;
+  setView("switching");
+  setError(null);
 
-    try {
-      const isOriginalSlot = Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
+  try {
+    // อัปเดต slot ทุกครั้ง ไม่ว่าจะเปลี่ยนหรือไม่
+    const updated = await updateCheckoutSlot(selectedSlot.slot_number);
+    setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
 
-      if (!isOriginalSlot) {
-        const updated = await updateCheckoutSlot(selectedSlot.slot_number);
-        setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
-      }
-
-      await selectPaymentChannel("kiosk");
-      setPaymentPollingEnabled(true);
+    await selectPaymentChannel("kiosk");
+    setPaymentPollingEnabled(false);
+    setView("checkout");
+  } catch (err) {
+    setError(err instanceof Error ? err.message : th.switchToKioskFailed);
+    if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
+      setView("expired");
+    } else {
       setView("checkout");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : th.switchToKioskFailed);
-      if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
-        setView("expired");
-      } else {
-        setView("checkout");
-      }
     }
   }
+}
 
   async function handlePayOnline() {
     if (!session || !selectedSlot) return;
