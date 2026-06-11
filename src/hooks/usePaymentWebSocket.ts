@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getPaymentWebSocketUrl } from "@/lib/api";
 import { th } from "@/i18n/th";
 
-const TERMINAL_STATUSES = new Set(["SUCCEEDED", "FAILED", "CANCELLED","EXPIRED"]);
+const TERMINAL_STATUSES = new Set(["SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED"]);
 
 function normalizePaymentStatus(status: string | null | undefined) {
   if (!status) return null;
@@ -19,9 +19,11 @@ function normalizePaymentStatus(status: string | null | undefined) {
   if (normalized === "CANCELED") {
     return "CANCELLED";
   }
-if (normalized === "EXPIRED") {
-  return "EXPIRED";
-}
+
+  if (normalized === "EXPIRED") {
+    return "EXPIRED";
+  }
+
   return normalized;
 }
 
@@ -120,6 +122,14 @@ export function usePaymentWebSocket(
         setPaymentStatus("KIOSK_SWITCH_CANCELLED");
         setConnectionError(null);
         // ไม่ปิด WS เพราะ mobile อาจยังต้องรอจ่ายต่อ
+        return;
+      }
+
+      if (message.type === "KIOSK_CHECKOUT") {
+        // ตู้เริ่ม checkout ใหม่ — ให้ mobile กลับจากหน้า paying มา checkout
+        setPaymentStatus("KIOSK_CHECKOUT");
+        setConnectionError(null);
+        // ไม่ปิด WS เพราะ session ยังไม่จบ
         return;
       }
 

@@ -61,9 +61,7 @@ function normalizePaymentStatus(status: string | null | undefined) {
   if (normalized === "SUCCEEDED" || normalized === "SUCCESS" || normalized === "PAID") return "SUCCEEDED";
   if (normalized === "FAILED" || normalized === "PAYMENT_FAILED") return "FAILED";
   if (normalized === "CANCELED") return "CANCELLED";
-   if (normalized === "EXPIRED") {
-  return "EXPIRED";
-}
+  if (normalized === "EXPIRED") return "EXPIRED";
   return normalized;
 }
 
@@ -167,11 +165,11 @@ function MobileEntryPage() {
         setPaymentPollingEnabled(false);
         setError(th.paymentNotCompleted);
         setView("checkout");
-      }else if (status === "EXPIRED") {
-  setPaymentPollingEnabled(false);
-  setError(th.sessionExpired);
-  setView("expired");
-}
+      } else if (status === "EXPIRED") {
+        setPaymentPollingEnabled(false);
+        setError(th.sessionExpired);
+        setView("expired");
+      }
     } catch {
       // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
     }
@@ -231,12 +229,26 @@ function MobileEntryPage() {
         setError(null);
         // stay ที่ checkout ให้ user เลือกวิธีจ่ายใหม่ได้
       }
-    }else if (paymentStatus === "EXPIRED") {
-  setPaymentPollingEnabled(false);
-  setError(th.sessionExpired);
-  setView("expired");
-}
+    } else if (paymentStatus === "EXPIRED") {
+      setPaymentPollingEnabled(false);
+      setError(th.sessionExpired);
+      setView("expired");
+    }
   }, [paymentStatus, view, paymentPollingEnabled]);
+
+  // KIOSK_CHECKOUT: ตู้เริ่ม checkout ใหม่ขณะที่ mobile กำลังแสดง PromptPay อยู่
+  // → refresh session แล้วกลับมาหน้า checkout เพื่อให้ user เลือกวิธีจ่ายใหม่
+  useEffect(() => {
+    if (paymentStatus !== "KIOSK_CHECKOUT") return;
+    if (view !== "paying") return;
+
+    setPaymentPollingEnabled(false);
+    setError(null);
+
+    void syncCurrentSession().then(() => {
+      setView("checkout");
+    });
+  }, [paymentStatus, view, syncCurrentSession]);
 
   useEffect(() => {
     if (view !== "success") return;
@@ -272,27 +284,27 @@ function MobileEntryPage() {
   }
 
   async function handleSwitchToKiosk() {
-  if (!session || !selectedSlot) return;
-  setView("switching");
-  setError(null);
+    if (!session || !selectedSlot) return;
+    setView("switching");
+    setError(null);
 
-  try {
-    // อัปเดต slot ทุกครั้ง ไม่ว่าจะเปลี่ยนหรือไม่
-    const updated = await updateCheckoutSlot(selectedSlot.slot_number);
-    setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
+    try {
+      // อัปเดต slot ทุกครั้ง ไม่ว่าจะเปลี่ยนหรือไม่
+      const updated = await updateCheckoutSlot(selectedSlot.slot_number);
+      setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
 
-    await selectPaymentChannel("kiosk");
-    setPaymentPollingEnabled(false);
-    setView("checkout");
-  } catch (err) {
-    setError(err instanceof Error ? err.message : th.switchToKioskFailed);
-    if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
-      setView("expired");
-    } else {
+      await selectPaymentChannel("kiosk");
+      setPaymentPollingEnabled(false);
       setView("checkout");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : th.switchToKioskFailed);
+      if (err instanceof Error && (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))) {
+        setView("expired");
+      } else {
+        setView("checkout");
+      }
     }
   }
-}
 
   async function handlePayOnline() {
     if (!session || !selectedSlot) return;
