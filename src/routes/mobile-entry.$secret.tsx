@@ -61,9 +61,7 @@ function normalizePaymentStatus(status: string | null | undefined) {
   if (normalized === "SUCCEEDED" || normalized === "SUCCESS" || normalized === "PAID") return "SUCCEEDED";
   if (normalized === "FAILED" || normalized === "PAYMENT_FAILED") return "FAILED";
   if (normalized === "CANCELED") return "CANCELLED";
-   if (normalized === "EXPIRED") {
-  return "EXPIRED";
-}
+  if (normalized === "EXPIRED") return "EXPIRED";
   return normalized;
 }
 
@@ -167,19 +165,20 @@ function MobileEntryPage() {
         setPaymentPollingEnabled(false);
         setError(th.paymentNotCompleted);
         setView("checkout");
-      }else if (status === "EXPIRED") {
-  setPaymentPollingEnabled(false);
-  setError(th.sessionExpired);
-  setView("expired");
-}
+      } else if (status === "EXPIRED") {
+        setPaymentPollingEnabled(false);
+        setError(th.sessionExpired);
+        setView("expired");
+      }
     } catch {
       // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
     }
   }, [session, view, selectedSlot]);
 
-  // poll เมื่อ paymentPollingEnabled = true และ view เป็น "paying" หรือ "checkout"
+  // poll เฉพาะตอน paymentPollingEnabled = true และ view เป็น "paying" เท่านั้น
+  // (ไม่ poll ตอนรอตู้จ่าย เพราะ WebSocket รับ event แทน)
   useEffect(() => {
-    if (!session || !paymentPollingEnabled || (view !== "paying" && view !== "checkout")) {
+    if (!session || !paymentPollingEnabled || view !== "paying") {
       return;
     }
 
@@ -223,19 +222,15 @@ function MobileEntryPage() {
       setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
       setView("expired");
     } else if (paymentStatus === "KIOSK_SWITCH_CANCELLED") {
-      // guard ด้วย view — รับเฉพาะตอนที่ mobile รอตู้จ่ายอยู่เท่านั้น
-      // view === "paying" = จ่ายผ่านมือถือ → ไม่เกี่ยว ไม่ทำอะไร
-      // view === "catalog" / "detail" / อื่นๆ → ไม่เกี่ยวเช่นกัน
       if (view === "checkout" && paymentPollingEnabled) {
         setPaymentPollingEnabled(false);
         setError(null);
-        // stay ที่ checkout ให้ user เลือกวิธีจ่ายใหม่ได้
       }
-    }else if (paymentStatus === "EXPIRED") {
-  setPaymentPollingEnabled(false);
-  setError(th.sessionExpired);
-  setView("expired");
-}
+    } else if (paymentStatus === "EXPIRED") {
+      setPaymentPollingEnabled(false);
+      setError(th.sessionExpired);
+      setView("expired");
+    }
   }, [paymentStatus, view, paymentPollingEnabled]);
 
   useEffect(() => {
@@ -285,7 +280,7 @@ function MobileEntryPage() {
       }
 
       await selectPaymentChannel("kiosk");
-      setPaymentPollingEnabled(true);
+      setPaymentPollingEnabled(false); // ไม่ poll — WebSocket รับ event จากตู้แทน
       setView("checkout");
     } catch (err) {
       setError(err instanceof Error ? err.message : th.switchToKioskFailed);
