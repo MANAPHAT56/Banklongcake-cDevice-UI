@@ -456,7 +456,7 @@ function MobileEntryPage() {
       </MobileShell>
     );
   }
-
+const activeSlots = session.slots ?? [];
   const selectedProduct = selectedSlot?.product;
   const isOriginalSlot =
     Number(selectedSlot?.slot_number) ===
