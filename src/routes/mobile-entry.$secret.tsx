@@ -168,9 +168,9 @@ function MobileEntryPage() {
     } catch {
       // WebSocket is still the fast path; this is just recovery for sleeping mobile browsers.
     }
-  }, [session, view]);
+  }, [session, view, selectedSlot]);
 
-  // poll เมื่อ paymentPollingEnabled = true และ view เป็น "paying" หรือ "checkout" (กรณีจ่ายผ่านตู้)
+  // poll เมื่อ paymentPollingEnabled = true และ view เป็น "paying" หรือ "checkout"
   useEffect(() => {
     if (!session || !paymentPollingEnabled || (view !== "paying" && view !== "checkout")) {
       return;
@@ -215,8 +215,17 @@ function MobileEntryPage() {
       setPaymentPollingEnabled(false);
       setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
       setView("expired");
+    } else if (paymentStatus === "KIOSK_SWITCH_CANCELLED") {
+      // guard ด้วย view — รับเฉพาะตอนที่ mobile รอตู้จ่ายอยู่เท่านั้น
+      // view === "paying" = จ่ายผ่านมือถือ → ไม่เกี่ยว ไม่ทำอะไร
+      // view === "catalog" / "detail" / อื่นๆ → ไม่เกี่ยวเช่นกัน
+      if (view === "checkout" && paymentPollingEnabled) {
+        setPaymentPollingEnabled(false);
+        setError(null);
+        // stay ที่ checkout ให้ user เลือกวิธีจ่ายใหม่ได้
+      }
     }
-  }, [paymentStatus]);
+  }, [paymentStatus, view, paymentPollingEnabled]);
 
   useEffect(() => {
     if (view !== "success") return;
@@ -265,7 +274,6 @@ function MobileEntryPage() {
       }
 
       await selectPaymentChannel("kiosk");
-      // เปิด polling หลัง API สำเร็จ — รอการจ่ายเงินที่ตู้
       setPaymentPollingEnabled(true);
       setView("checkout");
     } catch (err) {
@@ -301,7 +309,6 @@ function MobileEntryPage() {
         return;
       }
       
-      // QR มาแล้ว → เปิด polling แล้วค่อยเปลี่ยน view
       setPaymentPollingEnabled(true);
       setView("paying");
     } catch (err) {
@@ -440,7 +447,6 @@ function MobileEntryPage() {
         onBuy={() => setView("checkout")}
       />
 
-      {/* ── Machine unavailable blocking overlay ── */}
       {isMachineUnavailable && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-md">
           <div className="mx-8 w-full max-w-sm rounded-3xl border-2 border-secondary bg-card px-8 py-12 text-center shadow-card">
@@ -466,7 +472,6 @@ function MobileEntryPage() {
   );
 }
 
-/* ── SlotCard: square image + info below ── */
 function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
   const product = slot.product;
   const outOfStock = product != null && slot.stock_quantity === 0;
