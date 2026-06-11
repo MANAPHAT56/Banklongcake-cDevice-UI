@@ -103,7 +103,7 @@ function MobileEntryPage() {
     (slots.data.machine.status !== "ACTIVE" || !slots.data.machine.is_online);
 
   const transactionId = session?.transaction_id;
-  const { paymentStatus, connectionError } = usePaymentWebSocket(
+  const { paymentStatus, connectionError, kioskCheckoutPayload } = usePaymentWebSocket(
     session?.machine?.machine_uuid,
     transactionId,
     Boolean(session && view !== "expired" && view !== "success"),
@@ -221,13 +221,9 @@ function MobileEntryPage() {
       setError("Session ถูกยกเลิกจากตู้ กรุณาสแกน QR ใหม่");
       setView("expired");
     } else if (paymentStatus === "KIOSK_SWITCH_CANCELLED") {
-      // guard ด้วย view — รับเฉพาะตอนที่ mobile รอตู้จ่ายอยู่เท่านั้น
-      // view === "paying" = จ่ายผ่านมือถือ → ไม่เกี่ยว ไม่ทำอะไร
-      // view === "catalog" / "detail" / อื่นๆ → ไม่เกี่ยวเช่นกัน
       if (view === "checkout" && paymentPollingEnabled) {
         setPaymentPollingEnabled(false);
         setError(null);
-        // stay ที่ checkout ให้ user เลือกวิธีจ่ายใหม่ได้
       }
     } else if (paymentStatus === "EXPIRED") {
       setPaymentPollingEnabled(false);
@@ -237,18 +233,17 @@ function MobileEntryPage() {
   }, [paymentStatus, view, paymentPollingEnabled]);
 
   // KIOSK_CHECKOUT: ตู้เริ่ม checkout ใหม่ขณะที่ mobile กำลังแสดง PromptPay อยู่
-  // → refresh session แล้วกลับมาหน้า checkout เพื่อให้ user เลือกวิธีจ่ายใหม่
-  useEffect(() => {
-    if (paymentStatus !== "KIOSK_CHECKOUT") return;
-    if (view !== "paying") return;
+  // → ใช้ข้อมูลจาก payload โดยตรง ไม่ต้องรอ API เพื่อหลีกเลี่ยง race condition
+useEffect(() => {
+  if (paymentStatus !== "KIOSK_CHECKOUT") return;
+  if (view !== "paying" && view !== "checkout") return;  // เพิ่ม checkout ด้วย
 
-    setPaymentPollingEnabled(false);
-    setError(null);
+  setPaymentPollingEnabled(false);
+  setError(null);
+  setCheckoutResult(null);  // ล้าง QR เก่า
 
-    void syncCurrentSession().then(() => {
-      setView("checkout");
-    });
-  }, [paymentStatus, view, syncCurrentSession]);
+  setView("catalog");  // กลับหน้าแรกเลย
+}, [paymentStatus, view]);
 
   useEffect(() => {
     if (view !== "success") return;
@@ -289,7 +284,6 @@ function MobileEntryPage() {
     setError(null);
 
     try {
-      // อัปเดต slot ทุกครั้ง ไม่ว่าจะเปลี่ยนหรือไม่
       const updated = await updateCheckoutSlot(selectedSlot.slot_number);
       setSession((prev) => prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev);
 

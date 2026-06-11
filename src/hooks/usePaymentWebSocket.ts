@@ -29,6 +29,16 @@ function normalizePaymentStatus(status: string | null | undefined) {
 
 const HEARTBEAT_INTERVAL_MS = 30000;
 
+export interface KioskCheckoutPayload {
+  amount: number;
+  slot_number: number;
+  transaction_id: number;
+  promptpay?: {
+    image_url_png?: string;
+    image_url_svg?: string;
+  } | null;
+}
+
 export function usePaymentWebSocket(
   machineUuid: string | null | undefined,
   transactionId: number | null | undefined,
@@ -36,12 +46,14 @@ export function usePaymentWebSocket(
 ) {
   const [paymentStatus, setPaymentStatus] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [kioskCheckoutPayload, setKioskCheckoutPayload] = useState<KioskCheckoutPayload | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
     if (!enabled || !machineUuid) {
       setPaymentStatus(null);
       setConnectionError(null);
+      setKioskCheckoutPayload(null);
       return undefined;
     }
 
@@ -84,6 +96,12 @@ export function usePaymentWebSocket(
         transaction_id?: number;
         payment_status?: string;
         message?: string;
+        amount?: number;
+        slot_number?: number;
+        promptpay?: {
+          image_url_png?: string;
+          image_url_svg?: string;
+        } | null;
       };
 
       try {
@@ -117,8 +135,6 @@ export function usePaymentWebSocket(
       }
 
       if (message.type === "KIOSK_SWITCH_CANCELLED") {
-        // ส่ง status แยกออกมาชัดเจน ไม่ map เป็น CANCELLED
-        // เพื่อให้ mobile-entry guard ด้วย view ได้ถูกต้อง
         setPaymentStatus("KIOSK_SWITCH_CANCELLED");
         setConnectionError(null);
         // ไม่ปิด WS เพราะ mobile อาจยังต้องรอจ่ายต่อ
@@ -126,7 +142,14 @@ export function usePaymentWebSocket(
       }
 
       if (message.type === "KIOSK_CHECKOUT") {
-        // ตู้เริ่ม checkout ใหม่ — ให้ mobile กลับจากหน้า paying มา checkout
+        // เก็บ payload ทั้งหมดไว้ให้ mobile-entry ใช้อัปเดต session โดยตรง
+        // โดยไม่ต้องรอ API call
+        setKioskCheckoutPayload({
+          amount: message.amount ?? 0,
+          slot_number: message.slot_number ?? 0,
+          transaction_id: message.transaction_id ?? 0,
+          promptpay: message.promptpay ?? null,
+        });
         setPaymentStatus("KIOSK_CHECKOUT");
         setConnectionError(null);
         // ไม่ปิด WS เพราะ session ยังไม่จบ
@@ -173,5 +196,5 @@ export function usePaymentWebSocket(
     };
   }, [transactionId, machineUuid, enabled]);
 
-  return { paymentStatus, connectionError };
+  return { paymentStatus, connectionError, kioskCheckoutPayload };
 }
