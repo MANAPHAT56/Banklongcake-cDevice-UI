@@ -476,13 +476,14 @@ const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null)
         };
 
   return (
-    <MobileShell
-      machine={session.machine}
-      page={shellPage}
-      onBack={
-        view !== "catalog" && view !== "success" ? handleBack : undefined
-      }
-    >
+   <MobileShell
+  machine={session.machine}
+  page={shellPage}
+  expiresAt={session.transaction?.expires_at}   // ← เพิ่ม
+  onBack={
+    view !== "catalog" && view !== "success" ? handleBack : undefined
+  }
+>
       {view === "success" ? (
         <SuccessState
           seconds={successSeconds}
