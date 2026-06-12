@@ -2,7 +2,6 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
-  ChevronRight,
   Home,
   Loader2,
   Package,
@@ -10,7 +9,7 @@ import {
   Store,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
 import { ProductDetailModal } from "@/components/ProductDetailModal";
 import { StatusBlock } from "@/components/StatusBlock";
@@ -117,24 +116,18 @@ function MobileEntryPage() {
   const transactionId = session?.transaction_id;
 
   // ─── WebSocket event handler ─────────────────────────────────────────────
-  // ใช้ useRef pattern ผ่านตัว hook เอง — ไม่มี paymentStatus state อีกต่อไป
-  // ทุก event ถูก handle ทันทีแล้วจบ ไม่มีค้างใน state ให้ effect อื่นไป react ซ้ำ
+
   const handlePaymentEvent = useCallback(
     (event: PaymentEvent) => {
-      // reset connection error ทุกครั้งที่มี event ปกติเข้ามา
       if (event.type !== "CONNECTION_ERROR") {
         setConnectionError(null);
       }
 
-      // ── CONNECTION_ERROR ───────────────────────────────────────────────
       if (event.type === "CONNECTION_ERROR") {
         setConnectionError(event.message);
         return;
       }
 
-      // ── KIOSK_CHECKOUT ─────────────────────────────────────────────────
-      // ตู้เริ่ม checkout ใหม่ขณะ mobile กำลังแสดง PromptPay หรือหน้า checkout อยู่
-      // → ล้าง QR เก่า แล้วกลับหน้า catalog โดยตรง ไม่ต้องรอ API
       if (event.type === "KIOSK_CHECKOUT") {
         if (view !== "paying" && view !== "checkout") return;
         setPaymentPollingEnabled(false);
@@ -144,7 +137,6 @@ function MobileEntryPage() {
         return;
       }
 
-      // ── STATUS ─────────────────────────────────────────────────────────
       const { status } = event;
 
       if (status === "SUCCEEDED") {
@@ -155,11 +147,7 @@ function MobileEntryPage() {
 
       if (status === "FAILED" || status === "CANCELLED") {
         setView((prev) => {
-          if (
-            prev === "switching" ||
-            prev === "paying" ||
-            prev === "checkout"
-          ) {
+          if (prev === "switching" || prev === "paying" || prev === "checkout") {
             setPaymentPollingEnabled(false);
             setError(th.paymentNotCompleted);
             return "checkout";
@@ -191,8 +179,6 @@ function MobileEntryPage() {
         return;
       }
     },
-    // view และ paymentPollingEnabled ต้องอยู่ใน deps
-    // แต่ hook จัดการ ref ให้ → WS จะไม่ reconnect เมื่อ callback reference เปลี่ยน
     [view, paymentPollingEnabled],
   );
 
@@ -224,10 +210,7 @@ function MobileEntryPage() {
       setView((prev) => (prev === "loading" ? "catalog" : prev));
     } catch (err) {
       const apiError = err as Error & { status?: number; code?: string };
-      if (
-        apiError.status === 410 ||
-        apiError.code === "MOBILE_SESSION_EXPIRED"
-      ) {
+      if (apiError.status === 410 || apiError.code === "MOBILE_SESSION_EXPIRED") {
         setView("expired");
         return;
       }
@@ -240,15 +223,32 @@ function MobileEntryPage() {
     void load();
   }, [load]);
 
+  // ─── session expiry timer ────────────────────────────────────────────────
+
+  const expiresAt = session?.transaction?.expires_at ?? null;
+
+  useEffect(() => {
+    if (!expiresAt || view === "expired" || view === "success") return;
+
+    const ms = new Date(expiresAt).getTime() - Date.now();
+    if (ms <= 0) {
+      setError(th.sessionExpired);
+      setView("expired");
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      setError(th.sessionExpired);
+      setView("expired");
+    }, ms);
+
+    return () => window.clearTimeout(timeout);
+  }, [expiresAt, view]);
+
   // ─── sync session (HTTP polling fallback) ────────────────────────────────
 
   const syncCurrentSession = useCallback(async () => {
-    if (
-      !session ||
-      view === "loading" ||
-      view === "success" ||
-      view === "expired"
-    )
+    if (!session || view === "loading" || view === "success" || view === "expired")
       return;
 
     try {
@@ -258,16 +258,12 @@ function MobileEntryPage() {
       const transactionSlot =
         current.slots.find(
           (slot) =>
-            Number(slot.slot_number) ===
-            Number(current.transaction?.slot_number),
+            Number(slot.slot_number) === Number(current.transaction?.slot_number),
         ) ?? null;
 
       if (
         transactionSlot &&
-        (view === "checkout" ||
-          view === "switching" ||
-          view === "paying" ||
-          !selectedSlot)
+        (view === "checkout" || view === "switching" || view === "paying" || !selectedSlot)
       ) {
         setSelectedSlot(transactionSlot);
       }
@@ -290,11 +286,9 @@ function MobileEntryPage() {
       }
     } catch {
       // WebSocket เป็น fast-path อยู่แล้ว polling นี้เป็นแค่ fallback
-      // สำหรับ mobile browser ที่ sleep แล้ว WS disconnect
     }
   }, [session, view, selectedSlot]);
 
-  // poll เฉพาะเมื่อ paymentPollingEnabled = true และ view เป็น paying หรือ checkout
   useEffect(() => {
     if (
       !session ||
@@ -350,11 +344,7 @@ function MobileEntryPage() {
   // ─── actions ─────────────────────────────────────────────────────────────
 
   function handleBack() {
-    if (
-      view === "checkout" ||
-      view === "switching" ||
-      view === "paying"
-    ) {
+    if (view === "checkout" || view === "switching" || view === "paying") {
       selectPaymentChannel("mobile").catch(() => {});
       setPaymentPollingEnabled(false);
       setView("catalog");
@@ -365,7 +355,7 @@ function MobileEntryPage() {
     }
   }
 
- async function handleSwitchToKiosk() {
+  async function handleSwitchToKiosk() {
     if (!session || !selectedSlot) return;
     setView("switching");
     setError(null);
@@ -373,23 +363,17 @@ function MobileEntryPage() {
     try {
       const updated = await updateCheckoutSlot(selectedSlot.slot_number);
       setSession((prev) =>
-        prev
-          ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number)
-          : prev,
+        prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev,
       );
 
       await selectPaymentChannel("kiosk");
-      // 👇 แก้ไขบรรทัดนี้ จาก false เป็น true
-      setPaymentPollingEnabled(true); 
+      setPaymentPollingEnabled(true);
       setView("checkout");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : th.switchToKioskFailed,
-      );
+      setError(err instanceof Error ? err.message : th.switchToKioskFailed);
       if (
         err instanceof Error &&
-        (err.message === th.paymentNotCompleted ||
-          err.message.includes("กรุณาสแกน"))
+        (err.message === th.paymentNotCompleted || err.message.includes("กรุณาสแกน"))
       ) {
         setView("expired");
       } else {
@@ -405,15 +389,12 @@ function MobileEntryPage() {
 
     try {
       const isOriginalSlot =
-        Number(selectedSlot.slot_number) ===
-        Number(session.transaction?.slot_number);
+        Number(selectedSlot.slot_number) === Number(session.transaction?.slot_number);
 
       if (!isOriginalSlot) {
         const updated = await updateCheckoutSlot(selectedSlot.slot_number);
         setSession((prev) =>
-          prev
-            ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number)
-            : prev,
+          prev ? applyCheckoutUpdate(prev, updated, selectedSlot.slot_number) : prev,
         );
       }
 
@@ -421,10 +402,7 @@ function MobileEntryPage() {
       const result = await payCheckout();
       setCheckoutResult(result);
 
-      if (
-        !result.promptpay?.image_url_png &&
-        !result.promptpay?.image_url_svg
-      ) {
+      if (!result.promptpay?.image_url_png && !result.promptpay?.image_url_svg) {
         setError(th.promptPayUnavailable);
         setView("checkout");
         return;
@@ -433,9 +411,7 @@ function MobileEntryPage() {
       setPaymentPollingEnabled(true);
       setView("paying");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้",
-      );
+      setError(err instanceof Error ? err.message : "ไม่สามารถสร้างคำสั่งซื้อใหม่ได้");
       setView("checkout");
     }
   }
@@ -457,11 +433,11 @@ function MobileEntryPage() {
       </MobileShell>
     );
   }
-const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null);
+
+  const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null);
   const selectedProduct = selectedSlot?.product;
   const isOriginalSlot =
-    Number(selectedSlot?.slot_number) ===
-    Number(session.transaction?.slot_number);
+    Number(selectedSlot?.slot_number) === Number(session.transaction?.slot_number);
   const amount = isOriginalSlot
     ? (session.transaction?.amount ?? selectedProduct?.price ?? 0)
     : (selectedProduct?.price ?? 0);
@@ -471,19 +447,16 @@ const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null)
       ? { name: "catalog" as const }
       : {
           name: "detail" as const,
-          slotNumber:
-            selectedSlot?.slot_number ?? session.transaction?.slot_number,
+          slotNumber: selectedSlot?.slot_number ?? session.transaction?.slot_number,
         };
 
   return (
-   <MobileShell
-  machine={session.machine}
-  page={shellPage}
-  expiresAt={session.transaction?.expires_at}   // ← เพิ่ม
-  onBack={
-    view !== "catalog" && view !== "success" ? handleBack : undefined
-  }
->
+    <MobileShell
+      machine={session.machine}
+      page={shellPage}
+      expiresAt={session.transaction?.expires_at}
+      onBack={view !== "catalog" && view !== "success" ? handleBack : undefined}
+    >
       {view === "success" ? (
         <SuccessState
           seconds={successSeconds}
@@ -657,11 +630,11 @@ function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
             ฿{product.price}
           </p>
           <p className="text-xs font-semibold mt-0.5">
-       {outOfStock ? (
-  <span className="text-destructive">หมดแล้ว</span>
-) : (
-  <span className="text-success">มีสินค้า</span>
-)}
+            {outOfStock ? (
+              <span className="text-destructive">หมดแล้ว</span>
+            ) : (
+              <span className="text-success">มีสินค้า</span>
+            )}
           </p>
         </div>
       )}
@@ -719,21 +692,13 @@ function PromptPayPaymentState({
         )}
       </p>
       {connectionError && (
-        <p className="mt-3 text-sm font-bold text-destructive">
-          {connectionError}
-        </p>
+        <p className="mt-3 text-sm font-bold text-destructive">{connectionError}</p>
       )}
     </div>
   );
 }
 
-function OrderSummary({
-  slot,
-  amount,
-}: {
-  slot: ApiSlot | null;
-  amount: number;
-}) {
+function OrderSummary({ slot, amount }: { slot: ApiSlot | null; amount: number }) {
   const product = slot?.product;
   const outOfStock = product != null && (slot?.stock_quantity ?? 0) === 0;
 
@@ -763,21 +728,13 @@ function OrderSummary({
   );
 }
 
-function ProductImage({
-  slot,
-  large = false,
-}: {
-  slot: ApiSlot | null;
-  large?: boolean;
-}) {
+function ProductImage({ slot, large = false }: { slot: ApiSlot | null; large?: boolean }) {
   const size = large ? "size-20 rounded-2xl" : "size-14 rounded-xl";
   const image = slot?.product?.image_url;
 
   if (!image) {
     return (
-      <div
-        className={`${size} grid shrink-0 place-items-center bg-secondary text-accent`}
-      >
+      <div className={`${size} grid shrink-0 place-items-center bg-secondary text-accent`}>
         <Package size={large ? 28 : 22} />
       </div>
     );
@@ -792,13 +749,7 @@ function ProductImage({
   );
 }
 
-function SuccessState({
-  seconds,
-  onHome,
-}: {
-  seconds: number;
-  onHome: () => void;
-}) {
+function SuccessState({ seconds, onHome }: { seconds: number; onHome: () => void }) {
   return (
     <section className="grid flex-1 place-items-center text-center">
       <motion.div
