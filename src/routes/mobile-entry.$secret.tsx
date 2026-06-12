@@ -457,7 +457,7 @@ function MobileEntryPage() {
       </MobileShell>
     );
   }
-const activeSlots = session.slots ?? [];
+const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null);
   const selectedProduct = selectedSlot?.product;
   const isOriginalSlot =
     Number(selectedSlot?.slot_number) ===
@@ -656,13 +656,11 @@ function SlotCard({ slot, onClick }: { slot: ApiSlot; onClick: () => void }) {
             ฿{product.price}
           </p>
           <p className="text-xs font-semibold mt-0.5">
-            {outOfStock ? (
-              <span className="text-destructive">หมดแล้ว</span>
-            ) : slot.stock_quantity <= 2 ? (
-              <span className="text-accent">เหลือ {slot.stock_quantity} ชิ้น</span>
-            ) : (
-              <span className="text-success">มี {slot.stock_quantity} ชิ้น</span>
-            )}
+       {outOfStock ? (
+  <span className="text-destructive">หมดแล้ว</span>
+) : (
+  <span className="text-success">มีสินค้า</span>
+)}
           </p>
         </div>
       )}
