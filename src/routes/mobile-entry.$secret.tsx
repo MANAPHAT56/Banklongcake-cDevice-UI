@@ -9,7 +9,7 @@ import {
   Store,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MobileShell } from "@/components/MobileShell";
 import { ProductDetailModal } from "@/components/ProductDetailModal";
 import { StatusBlock } from "@/components/StatusBlock";
@@ -49,6 +49,8 @@ type ViewState =
   | "checkout"
   | "switching"
   | "paying"
+  | "dispensing"
+  | "complete"
   | "success"
   | "expired";
 
@@ -106,6 +108,9 @@ function MobileEntryPage() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [successSeconds, setSuccessSeconds] = useState(10);
   const [paymentPollingEnabled, setPaymentPollingEnabled] = useState(false);
+  const [realtimeUnavailable, setRealtimeUnavailable] = useState(false);
+  const openedRequestRef = useRef<number | null>(null);
+  const sendOpenLockerRequestRef = useRef<(requestTransactionId: number) => boolean>(() => false);
 
   const machineUuid = session?.machine?.machine_uuid ?? null;
   const slots = useMachineSlots(machineUuid);
@@ -125,11 +130,20 @@ function MobileEntryPage() {
 
       if (event.type === "CONNECTION_ERROR") {
         setConnectionError(event.message);
+        setRealtimeUnavailable(true);
+        return;
+      }
+
+      if (event.type === "CONNECTION_RESTORED") {
+        setRealtimeUnavailable(false);
+        setPaymentPollingEnabled(false);
+        void slots.reload();
         return;
       }
 
       if (event.type === "KIOSK_CHECKOUT") {
         if (view !== "paying" && view !== "checkout") return;
+        void slots.reload();
         setPaymentPollingEnabled(false);
         setError(null);
         setCheckoutResult(null);
@@ -139,9 +153,35 @@ function MobileEntryPage() {
 
       const { status } = event;
 
+      if (status === "CART_UPDATED") {
+        void slots.reload();
+        return;
+      }
+
       if (status === "SUCCEEDED") {
+        void slots.reload();
         setPaymentPollingEnabled(false);
-        setView((prev) => (prev !== "success" ? "success" : prev));
+        setView((prev) => (prev !== "dispensing" && prev !== "complete" ? "dispensing" : prev));
+        if (transactionId && openedRequestRef.current !== transactionId) {
+          openedRequestRef.current = transactionId;
+          window.setTimeout(() => {
+            sendOpenLockerRequestRef.current(transactionId);
+          }, 1000);
+        }
+        return;
+      }
+
+      if (status === "LOCKER_OPENED") {
+        void slots.reload();
+        setPaymentPollingEnabled(false);
+        setView("complete");
+        return;
+      }
+
+      if (status === "LOCKER_OPEN_FAILED") {
+        setPaymentPollingEnabled(false);
+        setError(event.message ?? th.wsError);
+        setView("checkout");
         return;
       }
 
@@ -179,15 +219,19 @@ function MobileEntryPage() {
         return;
       }
     },
-    [view, paymentPollingEnabled],
+    [paymentPollingEnabled, slots, transactionId, view],
   );
 
-  usePaymentWebSocket(
+  const paymentWs = usePaymentWebSocket(
     machineUuid,
     transactionId,
-    Boolean(session && view !== "expired" && view !== "success"),
+    Boolean(session && view !== "expired"),
     handlePaymentEvent,
   );
+
+  useEffect(() => {
+    sendOpenLockerRequestRef.current = paymentWs.sendOpenLockerRequest;
+  }, [paymentWs.sendOpenLockerRequest]);
 
   // ─── load session ────────────────────────────────────────────────────────
 
@@ -222,6 +266,16 @@ function MobileEntryPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!selectedSlot || !slots.data?.slots.length) return;
+    const freshSlot = slots.data.slots.find(
+      (slot) => Number(slot.slot_number) === Number(selectedSlot.slot_number),
+    );
+    if (freshSlot && freshSlot !== selectedSlot) {
+      setSelectedSlot(freshSlot);
+    }
+  }, [selectedSlot, slots.data]);
 
   // ─── session expiry timer ────────────────────────────────────────────────
 
@@ -274,7 +328,13 @@ function MobileEntryPage() {
 
       if (status === "SUCCEEDED" || current.completed_at) {
         setPaymentPollingEnabled(false);
-        setView("success");
+        setView("dispensing");
+        if (transactionId && openedRequestRef.current !== transactionId) {
+          openedRequestRef.current = transactionId;
+          window.setTimeout(() => {
+            sendOpenLockerRequestRef.current(transactionId);
+          }, 1000);
+        }
       } else if (status === "FAILED" || status === "CANCELLED") {
         setPaymentPollingEnabled(false);
         setError(th.paymentNotCompleted);
@@ -287,12 +347,13 @@ function MobileEntryPage() {
     } catch {
       // WebSocket เป็น fast-path อยู่แล้ว polling นี้เป็นแค่ fallback
     }
-  }, [session, view, selectedSlot]);
+  }, [session, view, selectedSlot, transactionId]);
 
   useEffect(() => {
     if (
       !session ||
       !paymentPollingEnabled ||
+      !realtimeUnavailable ||
       (view !== "paying" && view !== "checkout")
     ) {
       return;
@@ -318,14 +379,14 @@ function MobileEntryPage() {
       window.removeEventListener("focus", syncCurrentSession);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [session, paymentPollingEnabled, syncCurrentSession, view]);
+  }, [session, paymentPollingEnabled, realtimeUnavailable, syncCurrentSession, view]);
 
   // ─── success countdown ───────────────────────────────────────────────────
 
   useEffect(() => {
-    if (view !== "success") return;
+    if (view !== "complete" && view !== "success") return;
 
-    setSuccessSeconds(10);
+    setSuccessSeconds(view === "complete" ? 2 : 10);
     const countdown = window.setInterval(() => {
       setSuccessSeconds((v) => Math.max(0, v - 1));
     }, 1000);
@@ -333,7 +394,7 @@ function MobileEntryPage() {
       setView("expired");
       setSession(null);
       setSelectedSlot(null);
-    }, 10000);
+    }, view === "complete" ? 2000 : 10000);
 
     return () => {
       window.clearInterval(countdown);
@@ -434,7 +495,8 @@ function MobileEntryPage() {
     );
   }
 
-  const activeSlots = (session.slots ?? []).filter((slot) => slot.product != null);
+  const displayedSlots = slots.data?.slots ?? session.slots ?? [];
+  const activeSlots = displayedSlots.filter((slot) => slot.product != null);
   const selectedProduct = selectedSlot?.product;
   const isOriginalSlot =
     Number(selectedSlot?.slot_number) === Number(session.transaction?.slot_number);
@@ -457,9 +519,10 @@ function MobileEntryPage() {
       expiresAt={session.transaction?.expires_at}
       onBack={view !== "catalog" && view !== "success" ? handleBack : undefined}
     >
-      {view === "success" ? (
+      {view === "success" || view === "dispensing" || view === "complete" ? (
         <SuccessState
           seconds={successSeconds}
+          state={view}
           onHome={() => setView("expired")}
         />
       ) : view === "paying" ? (
@@ -749,7 +812,15 @@ function ProductImage({ slot, large = false }: { slot: ApiSlot | null; large?: b
   );
 }
 
-function SuccessState({ seconds, onHome }: { seconds: number; onHome: () => void }) {
+function SuccessState({
+  seconds,
+  state,
+  onHome,
+}: {
+  seconds: number;
+  state: "success" | "dispensing" | "complete";
+  onHome: () => void;
+}) {
   return (
     <section className="grid flex-1 place-items-center text-center">
       <motion.div
@@ -761,10 +832,14 @@ function SuccessState({ seconds, onHome }: { seconds: number; onHome: () => void
           <CheckCircle2 size={42} />
         </div>
         <h2 className="mt-4 font-display text-2xl font-bold text-foreground">
-          {th.paymentSuccess}
+          {state === "complete" ? "เปิดช่องสินค้าเรียบร้อยแล้ว" : th.paymentSuccess}
         </h2>
         <p className="mt-2 text-sm font-semibold text-foreground/60">
-          {th.kioskOpening(seconds)}
+          {state === "dispensing"
+            ? "รอสักครู่ กำลังเปิดช่องสินค้า"
+            : state === "complete"
+              ? "กำลังกลับหน้าหลัก"
+              : th.kioskOpening(seconds)}
         </p>
         <button
           type="button"
