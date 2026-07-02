@@ -7,6 +7,16 @@ function resolveHttpBase() {
   return typeof window !== "undefined" ? window.location.origin : "";
 }
 
+let serverTimeOffset = 0;
+
+export function getServerTimeOffset() {
+  return serverTimeOffset;
+}
+
+export function getServerTime() {
+  return Date.now() + serverTimeOffset;
+}
+
 export function getPaymentWebSocketUrl() {
   const base = resolveHttpBase();
   if (base.startsWith("https://")) {
@@ -30,6 +40,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options,
     credentials: "include",
   });
+
+  const serverDate = response.headers.get("Date");
+  if (serverDate) {
+    serverTimeOffset = new Date(serverDate).getTime() - Date.now();
+  }
 
   const payload = await response.json().catch(() => ({}));
 

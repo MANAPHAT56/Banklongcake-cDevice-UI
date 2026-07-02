@@ -20,6 +20,7 @@ import {
   selectPaymentChannel,
   payCheckout,
   updateCheckoutSlot,
+  getServerTime,
 } from "@/lib/api";
 import { usePaymentWebSocket } from "@/hooks/usePaymentWebSocket";
 import type { PaymentEvent } from "@/hooks/usePaymentWebSocket";
@@ -230,7 +231,7 @@ function MobileEntryPage() {
   useEffect(() => {
     if (!expiresAt || view === "expired" || view === "success") return;
 
-    const ms = new Date(expiresAt).getTime() - Date.now();
+    const ms = new Date(expiresAt).getTime() - getServerTime();
     if (ms <= 0) {
       setError(th.sessionExpired);
       setView("expired");

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getServerTime } from "@/lib/api";
 
 export function useTransactionCountdown(expiresAt: string | null | undefined) {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -8,7 +9,7 @@ export function useTransactionCountdown(expiresAt: string | null | undefined) {
 
     const calc = () => {
       const diff = Math.floor(
-        (new Date(expiresAt).getTime() - Date.now()) / 1000,
+        (new Date(expiresAt).getTime() - getServerTime()) / 1000,
       );
       setSecondsLeft(Math.max(0, diff));
     };
