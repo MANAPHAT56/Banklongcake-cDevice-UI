@@ -1,40 +1,28 @@
+import { CakeSlice } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
-type Props = {
-  src: string;
-  alt: string;
-  className?: string;
-  imageClassName?: string;
-};
+type Props = { src: string | null | undefined; alt: string; className?: string };
 
-export function CakeImage({ src, alt, className, imageClassName }: Props) {
+export function CakeImage({ src, alt, className }: Props) {
   const [failed, setFailed] = useState(false);
+  const url = src?.trim();
 
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  const showImage = Boolean(src?.trim()) && !failed;
+  useEffect(() => setFailed(false), [url]);
 
   return (
-    <div className={cn("relative overflow-hidden bg-secondary/40", className)}>
-      {showImage ? (
+    <div className={cn("grid place-items-center overflow-hidden bg-surface-sunken text-fg-muted", className)}>
+      {url && !failed ? (
         <img
-          src={src.trim()}
+          src={url}
           alt={alt}
-          className={cn("absolute inset-0 h-full w-full object-cover", imageClassName)}
+          className="h-full w-full object-cover"
           loading="lazy"
           draggable={false}
           onError={() => setFailed(true)}
         />
       ) : (
-        <div
-          className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-secondary via-primary/10 to-secondary"
-          aria-hidden
-        >
-          <span className="select-none text-5xl opacity-90">🍰</span>
-        </div>
+        <CakeSlice aria-hidden="true" className="size-8" />
       )}
     </div>
   );

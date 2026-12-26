@@ -1,116 +1,65 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { X, ShoppingBag, Package } from "lucide-react";
-import { useEffect } from "react";
+import { Loader2, X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import type { ApiSlot } from "@/types/api";
+import { CakeImage } from "@/components/CakeImage";
+import { Notice } from "@/components/Notice";
+import { SlotStateBadge } from "@/components/SlotStateBadge";
 import { th } from "@/i18n/th";
+import { getSlotState } from "@/lib/slotState";
 
-type Props = {
-  slot: ApiSlot | null;
-  onClose: () => void;
-  onBuy: () => void;
-};
+type Props = { slot: ApiSlot; busy: boolean; problem: string | null; onClose: () => void; onBuy: () => void };
 
-export function ProductDetailModal({ slot, onClose, onBuy }: Props) {
-  useEffect(() => {
-    if (!slot) return;
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", h);
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", h);
-      document.body.style.overflow = "";
-    };
-  }, [onClose, slot]);
+/** render เมื่อต้องการเปิด: <dialog> จัดการ focus trap, Esc และคืนโฟกัสให้การ์ดเดิม */
+export function ProductDetailModal({ slot, busy, problem, onClose, onBuy }: Props) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { product } = slot;
+  const state = getSlotState(slot);
 
-  const product = slot?.product;
-  const out = !slot || slot.stock_quantity <= 0;
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  if (!product) return null;
 
   return (
-    <AnimatePresence>
-      {slot && product && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 grid place-items-center bg-foreground/40 p-4 backdrop-blur-sm"
-          onClick={onClose}
-          role="dialog"
-          aria-modal="true"
-        >
-          <motion.div
-            initial={{ scale: 0.92, y: 30, opacity: 0 }}
-            animate={{ scale: 1, y: 0, opacity: 1 }}
-            exit={{ scale: 0.92, y: 30, opacity: 0 }}
-            transition={{ type: "spring", damping: 22, stiffness: 280 }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-3xl border-4 border-secondary bg-card shadow-bubble"
-          >
-            <div className="relative">
-              {product.image_url ? (
-                <img
-                  src={product.image_url}
-                  alt={product.name}
-                  className="aspect-[4/3] w-full object-cover"
-                />
-              ) : (
-                <div className="grid aspect-[4/3] w-full place-items-center bg-secondary text-accent">
-                  <Package size={48} />
-                </div>
-              )}
-              <button
-                onClick={onClose}
-                aria-label={th.close}
-                className="absolute right-3 top-3 grid size-10 place-items-center rounded-full bg-card/90 text-foreground backdrop-blur hover:bg-card"
-              >
-                <X className="size-5" />
-              </button>
-              <span className="absolute left-3 top-3 sticker-chip">
-                {th.slot(slot.slot_number)}
-              </span>
-            </div>
-
-            <div className="p-5 sm:p-6">
-              <p className="text-xs font-bold uppercase tracking-wide text-accent">
-                {th.productDetail}
-              </p>
-              <h3 className="mt-1 font-display text-2xl font-bold">{product.name}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-foreground/70">
-                {product.description?.trim() || th.defaultDescription}
-              </p>
-
-              <div className="mt-4 flex items-center justify-between gap-3">
-                <p className="font-display text-3xl font-bold text-accent">฿{product.price}</p>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold ${
-                    out
-                      ? "border-destructive/30 bg-destructive/10 text-destructive"
-                      : "border-success/30 bg-success/10 text-success"
-                  }`}
-                >
-                  <Package className="size-3.5" />
-                  {out ? th.soldOut : th.slotLeft(slot.stock_quantity)}
-                </span>
-              </div>
-
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <button
-                  onClick={onClose}
-                  className="rounded-full border-2 border-secondary py-3 font-bold text-foreground/80 hover:bg-secondary/50"
-                >
-                  {th.close}
-                </button>
-                <button
-                  onClick={onBuy}
-                  disabled={out}
-                  className="bubble-btn justify-center disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <ShoppingBag className="size-4" /> {th.buyProduct}
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <dialog
+      ref={ref}
+      aria-labelledby="product-title"
+      className="ds-dialog"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onClose();
+      }}
+      onMouseDown={(event) => event.target === ref.current && !busy && onClose()}
+    >
+      <CakeImage src={product.image_url} alt="" className="aspect-[4/3] w-full" />
+      <div className="space-y-4 p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm text-fg-secondary">{th.slot(slot.slot_number)}</p>
+            <h2 id="product-title" className="text-xl font-semibold break-words">{product.name}</h2>
+          </div>
+          <p className="text-2xl font-bold">{th.baht(product.price)}</p>
+        </div>
+        {product.description?.trim() && <p className="text-fg-secondary">{product.description}</p>}
+        <SlotStateBadge slot={slot} />
+        {state === "UNAVAILABLE" && <p className="text-sm">{th.slotUnavailableDesc}</p>}
+        {state === "EMPTY" && <p className="text-sm">{th.soldOutDesc}</p>}
+        {state === "STOCKED" && <p className="text-sm">{th.payAtMachine}</p>}
+        {problem && <Notice tone="danger" message={problem} />}
+        <div className="grid grid-cols-[auto_1fr] gap-2">
+          <button type="button" disabled={busy} onClick={onClose} className="ds-btn ds-btn-secondary ds-btn-lg">
+            <X aria-hidden="true" />
+            {th.close}
+          </button>
+          <button type="button" onClick={onBuy} disabled={busy || state !== "STOCKED"} aria-busy={busy} className="ds-btn ds-btn-primary ds-btn-lg">
+            {busy && <Loader2 aria-hidden="true" className="animate-spin" />}
+            {th.buy(product.price)}
+          </button>
+        </div>
+      </div>
+    </dialog>
   );
 }

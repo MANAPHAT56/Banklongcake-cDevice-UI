@@ -1,34 +1,35 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { Info, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { th } from "@/i18n/th";
 
 type Props = {
   state: "loading" | "error" | "empty";
+  title?: string;
   message: string;
   onRetry?: () => void;
+  children?: ReactNode;
 };
 
-export function StatusBlock({ state, message, onRetry }: Props) {
+export function StatusBlock({ state, title, message, onRetry, children }: Props) {
+  const Icon = state === "loading" ? Loader2 : state === "error" ? TriangleAlert : Info;
   return (
-    <div className="grid flex-1 place-items-center py-16 text-center">
-      <div className="rounded-3xl border-2 border-secondary/50 bg-card p-6 shadow-card">
-        {state === "loading" ? (
-          <Loader2 className="mx-auto size-10 animate-spin text-accent" />
-        ) : (
-          <div className="mx-auto grid size-12 place-items-center rounded-full bg-secondary text-2xl">
-            🍓
-          </div>
-        )}
-        <p className="mt-4 text-sm font-bold text-foreground/70">{message}</p>
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="bubble-btn-soft mt-5 inline-flex items-center justify-center gap-2 px-5"
-          >
-            <RefreshCw size={16} />
-            ลองใหม่
-          </button>
-        )}
-      </div>
-    </div>
+    <section
+      role={state === "error" ? "alert" : "status"}
+      className="flex flex-1 flex-col items-center justify-center gap-3 py-12 text-center"
+    >
+      <Icon
+        aria-hidden="true"
+        className={`size-10 ${state === "loading" ? "animate-spin text-primary" : state === "error" ? "text-danger" : "text-fg-muted"}`}
+      />
+      {title && <h2 className="text-xl font-semibold">{title}</h2>}
+      <p className="max-w-xs text-fg-secondary">{message}</p>
+      {children}
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="ds-btn ds-btn-secondary ds-btn-lg mt-3">
+          <RefreshCw aria-hidden="true" />
+          {th.retry}
+        </button>
+      )}
+    </section>
   );
 }

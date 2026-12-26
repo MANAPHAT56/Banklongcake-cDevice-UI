@@ -9,55 +9,48 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as MobileEntrySecretRouteImport } from './routes/mobile-entry.$secret'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as MMachineUuidRouteImport } from './routes/m.$machineUuid'
 
-const MobileEntrySecretRoute = MobileEntrySecretRouteImport.update({
-  id: '/mobile-entry/$secret',
-  path: '/mobile-entry/$secret',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MMachineUuidRoute = MMachineUuidRouteImport.update({
+  id: '/m/$machineUuid',
+  path: '/m/$machineUuid',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
-  '/mobile-entry/$secret': typeof MobileEntrySecretRoute
   '/': typeof IndexRoute
+  '/m/$machineUuid': typeof MMachineUuidRoute
 }
 export interface FileRoutesByTo {
-  '/mobile-entry/$secret': typeof MobileEntrySecretRoute
   '/': typeof IndexRoute
+  '/m/$machineUuid': typeof MMachineUuidRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/mobile-entry/$secret': typeof MobileEntrySecretRoute
   '/': typeof IndexRoute
+  '/m/$machineUuid': typeof MMachineUuidRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/mobile-entry/$secret' | '/'
+  fullPaths: '/' | '/m/$machineUuid'
   fileRoutesByTo: FileRoutesByTo
-  to: '/mobile-entry/$secret' | '/'
-  id: '__root__' | '/mobile-entry/$secret' | '/'
+  to: '/' | '/m/$machineUuid'
+  id: '__root__' | '/' | '/m/$machineUuid'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  MobileEntrySecretRoute: typeof MobileEntrySecretRoute
   IndexRoute: typeof IndexRoute
+  MMachineUuidRoute: typeof MMachineUuidRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/mobile-entry/$secret': {
-      id: '/mobile-entry/$secret'
-      path: '/mobile-entry/$secret'
-      fullPath: '/mobile-entry/$secret'
-      preLoaderRoute: typeof MobileEntrySecretRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/': {
       id: '/'
       path: '/'
@@ -65,23 +58,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/m/$machineUuid': {
+      id: '/m/$machineUuid'
+      path: '/m/$machineUuid'
+      fullPath: '/m/$machineUuid'
+      preLoaderRoute: typeof MMachineUuidRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
-  MobileEntrySecretRoute: MobileEntrySecretRoute,
   IndexRoute: IndexRoute,
+  MMachineUuidRoute: MMachineUuidRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

@@ -1,0 +1,142 @@
+/*
+ * Design tokens กลางของ Admin และ Device UI
+ * แก้ที่ design-system/tokens.css เท่านั้น แล้วรัน: node design-system/sync.mjs
+ * ทุกตัวแปรใช้ได้ทั้ง CSS (var(--color-primary)) และ Tailwind v4 (bg-primary)
+ */
+@theme static {
+  /* ── Typography ── */
+  --font-sans: "Anuphan", "Noto Sans Thai", "Leelawadee UI", "Segoe UI", system-ui, sans-serif;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.625rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 2rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.375rem;
+  --text-3xl: 2.25rem;
+  --text-3xl--line-height: 2.875rem;
+
+  /* ── Spacing: ใช้ขั้น 1, 2, 3, 4, 6, 8, 10, 12 (คูณ 4px) ── */
+  --spacing: 0.25rem;
+
+  /* ── Brand ── */
+  --color-primary: #8c2f63;
+  --color-primary-hover: #752450;
+  --color-primary-active: #5e1b40;
+  --color-primary-soft: #f8e9f1;
+  --color-on-primary: #ffffff;
+  --color-secondary: #ece7ef;
+  --color-secondary-hover: #dfd8e4;
+  --color-secondary-active: #d1c8d8;
+  --color-on-secondary: #33283a;
+
+  /* ── Surfaces ── */
+  --color-canvas: #f6f4f7;
+  --color-surface: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-sunken: #efecf1;
+  --color-overlay: rgb(36 24 40 / 0.55);
+
+  /* ── Text ── */
+  --color-fg: #2a2030;
+  --color-fg-secondary: #554a5c;
+  --color-fg-muted: #6d6175;
+  --color-on-dark: #ffffff;
+
+  /* ── Lines ── */
+  --color-line: #ddd6e1;
+  --color-line-strong: #8b7f93;
+
+  /* ── Feedback ── */
+  --color-success: #1c6e46;
+  --color-success-soft: #e4f4ea;
+  --color-success-line: #a9d6bb;
+  --color-warning: #875000;
+  --color-warning-soft: #fff2d9;
+  --color-warning-line: #ebc985;
+  --color-danger: #b3261e;
+  --color-danger-hover: #931c16;
+  --color-danger-active: #75140f;
+  --color-danger-soft: #fdecea;
+  --color-danger-line: #f0b4ae;
+  --color-info: #1f5f94;
+  --color-info-soft: #e6f1fa;
+  --color-info-line: #a8cbe6;
+  --color-disabled: #e6e1e9;
+  --color-on-disabled: #6d6175;
+
+  /* ── Slot status: ใช้คู่กับไอคอนและข้อความเสมอ ── */
+  --color-slot-available: #1c6e46;
+  --color-slot-available-soft: #e4f4ea;
+  --color-slot-unavailable: #554a5c;
+  --color-slot-unavailable-soft: #e6e1e9;
+  --color-slot-stocked: #1f5f94;
+  --color-slot-stocked-soft: #e6f1fa;
+  --color-slot-empty: #875000;
+  --color-slot-empty-soft: #fff2d9;
+  --color-slot-dispensing: #5b3fa0;
+  --color-slot-dispensing-soft: #eeeafa;
+  --color-slot-error: #b3261e;
+  --color-slot-error-soft: #fdecea;
+
+  /* ── Shape ── */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --shadow-sm: 0 1px 2px rgb(42 32 48 / 0.08);
+  --shadow-md: 0 4px 12px rgb(42 32 48 / 0.1);
+  --shadow-lg: 0 16px 40px rgb(42 32 48 / 0.2);
+
+  /* ── Layout ── */
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+  --container-page: 80rem;
+  --container-dialog: 30rem;
+  --container-mobile: 28rem;
+
+  /* ── Motion ── */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --animate-skeleton: ds-skeleton 1.4s ease-in-out infinite;
+
+  @keyframes ds-skeleton {
+    50% { opacity: 0.45; }
+  }
+}
+
+/* ค่าที่ไม่มี namespace ใน Tailwind: เรียกผ่าน var() หรือ h-(--size-control-md) */
+:root {
+  --border-width: 1px;
+  --border-width-strong: 2px;
+
+  --size-icon-sm: 1rem;
+  --size-icon-md: 1.25rem;
+  --size-icon-lg: 1.5rem;
+  --size-control-sm: 2.25rem;
+  --size-control-md: 2.75rem;
+  --size-control-lg: 3.25rem;
+
+  --z-sticky: 20;
+  --z-nav: 30;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: #1f5f94;
+
+  --opacity-disabled: 0.55;
+}

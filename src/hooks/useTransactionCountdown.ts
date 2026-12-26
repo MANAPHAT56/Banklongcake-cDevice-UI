@@ -5,7 +5,10 @@ export function useTransactionCountdown(expiresAt: string | null | undefined) {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!expiresAt) return;
+    if (!expiresAt) {
+      setSecondsLeft(null);
+      return;
+    }
 
     const calc = () => {
       const diff = Math.floor(

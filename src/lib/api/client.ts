@@ -1,4 +1,5 @@
 import type { MachineSlotsResponse, MachinesListResponse, ProductsListResponse } from "@/types/api";
+import { fetchWithTimeout, toApiError } from "@/lib/api/errors";
 import { normalizeApiProduct } from "@/lib/products";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -11,7 +12,7 @@ function resolveHttpBase() {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${resolveHttpBase()}${path}`, {
+  const response = await fetchWithTimeout(`${resolveHttpBase()}${path}`, {
     headers: {
       "Content-Type": "application/json",
       ...(options.headers ?? {}),
@@ -22,11 +23,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok || payload.success === false) {
-    const message = payload.error?.message ?? payload.message ?? `คำขอล้มเหลว (${response.status})`;
-    const error = new Error(message) as Error & { code?: string; status?: number };
-    error.code = payload.error?.code;
-    error.status = response.status;
-    throw error;
+    throw toApiError(response.status, payload);
   }
 
   return payload.data as T;

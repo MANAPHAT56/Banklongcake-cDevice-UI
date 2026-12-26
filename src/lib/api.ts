@@ -1,107 +1,47 @@
-import type { CheckoutResult, MobileSessionResponse } from "@/types/api";
+import type { CustomerOrder, MachineSlotsResponse } from "@/types/api";
+import { fetchWithTimeout, toApiError } from "@/lib/api/errors";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
-
-function resolveHttpBase() {
-  if (API_BASE) return API_BASE.replace(/\/$/, "");
-  return typeof window !== "undefined" ? window.location.origin : "";
-}
+const base = () => (API_BASE ? API_BASE.replace(/\/$/, "") : window.location.origin);
 
 let serverTimeOffset = 0;
 
-export function getServerTimeOffset() {
-  return serverTimeOffset;
-}
+export const getServerTime = () => Date.now() + serverTimeOffset;
+export const getOrderSocketUrl = () => `${base().replace(/^http/, "ws")}/api/payments/ws`;
 
-export function getServerTime() {
-  return Date.now() + serverTimeOffset;
-}
-
-export function getPaymentWebSocketUrl() {
-  const base = resolveHttpBase();
-  if (base.startsWith("https://")) {
-    return `${base.replace("https://", "wss://")}/api/payments/ws`;
-  }
-  if (base.startsWith("http://")) {
-    return `${base.replace("http://", "ws://")}/api/payments/ws`;
-  }
-  const protocol =
-    typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
-  const host = typeof window !== "undefined" ? window.location.host : "localhost";
-  return `${protocol}//${host}/api/payments/ws`;
-}
-
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${resolveHttpBase()}${path}`, {
+async function request<T>(path: string, { token, body, method = "GET" }: { token?: string | null; body?: unknown; method?: string } = {}) {
+  const response = await fetchWithTimeout(`${base()}/api/customer${path}`, {
+    method,
     headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    ...options,
-    credentials: "include",
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   const serverDate = response.headers.get("Date");
-  if (serverDate) {
-    serverTimeOffset = new Date(serverDate).getTime() - Date.now();
-  }
+  if (serverDate) serverTimeOffset = new Date(serverDate).getTime() - Date.now();
 
   const payload = await response.json().catch(() => ({}));
-
-  if (!response.ok || payload.success === false) {
-    const message = payload.error?.message ?? payload.message ?? `Request failed (${response.status})`;
-    const error = new Error(message) as Error & { status?: number; code?: string };
-    error.status = response.status;
-    error.code = payload.error?.code;
-    throw error;
-  }
-
+  if (!response.ok || payload.success !== true) throw toApiError(response.status, payload);
   return payload.data as T;
 }
 
-export function fetchMobileSessionBySecret(secret: string) {
-  return request<MobileSessionResponse>(
-    `/api/mobile/entry/${encodeURIComponent(secret)}`,
-  );
-}
+export const fetchMachine = (machineUuid: string) =>
+  request<MachineSlotsResponse>(`/machines/${encodeURIComponent(machineUuid)}`);
 
-export function fetchCurrentMobileSession() {
-  return request<MobileSessionResponse>("/api/mobile/checkout/current");
-}
-
-export function selectPaymentChannel(channel: "mobile" | "kiosk") {
-  return request<{ state: any }>("/api/mobile/checkout/select-payment-channel", {
+/** previousToken: รายการที่ยังไม่จ่ายของเครื่องนี้จะถูกยกเลิกก่อน สินค้าจึงไม่ถูกจองค้าง */
+export const createOrder = (machineUuid: string, slotNumber: number, previousToken: string | null) =>
+  request<{ token: string; order: CustomerOrder }>(`/machines/${encodeURIComponent(machineUuid)}/orders`, {
     method: "POST",
-    body: JSON.stringify({ channel }),
+    token: previousToken,
+    body: { slot_number: slotNumber },
   });
-}
 
-export function payCheckout() {
-  return request<CheckoutResult>("/api/mobile/checkout/pay", {
-    method: "POST",
-  });
-}
+const orderRequest = (path: string, token: string, method?: string) =>
+  request<{ order: CustomerOrder }>(`/orders/current${path}`, { token, method }).then(({ order }) => order);
 
-export function mockPayCheckout() {
-  return request<{ mock: boolean; payment_status: string; transaction_id: number }>(
-    "/api/mobile/checkout/mock-pay",
-    {
-      method: "POST",
-    },
-  );
-}
-
-export function updateCheckoutSlot(slotNumber: number) {
-  return request<CheckoutResult>("/api/mobile/checkout/update-slot", {
-    method: "POST",
-    body: JSON.stringify({ slot_number: slotNumber }),
-  });
-}
-
-// Deprecated (for backward compatibility if needed)
-export function cancelSessionKioskSwitch(sessionId: string) {
-  return request<{ delivered: boolean }>(
-    `/api/mobile/checkout/select-payment-channel`,
-    { method: "POST", body: JSON.stringify({ channel: "mobile" }) },
-  );
-}
+export const fetchOrder = (token: string) => orderRequest("", token);
+export const fetchOrderWithPayment = (token: string) => orderRequest("?payment=true", token);
+export const cancelOrder = (token: string) => orderRequest("/cancel", token, "POST");
+export const mockPayOrder = (token: string) => orderRequest("/mock-pay", token, "POST");
