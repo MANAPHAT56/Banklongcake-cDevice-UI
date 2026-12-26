@@ -8,10 +8,16 @@ const POLL_MS = 3000;
 /** ผลสำเร็จเก่ากว่านี้ไม่ต้องแสดงอีก ลูกค้าน่าจะสแกนเพื่อซื้อใหม่ */
 const FORGET_COMPLETED_MS = 15 * 60 * 1000;
 
+/** หลังส่งคำสั่งแล้ว รอผลจากตู้เท่านี้: คำสั่งหมดอายุ 30 วินาที และตู้เปิดทีละช่อง */
+const DOOR_RESULT_WAIT_MS = 75_000;
+
 const isGone = (err: unknown) => ["ORDER_NOT_FOUND", "ORDER_ACCESS_EXPIRED"].includes((err as ApiError).code ?? "");
 /** ยังมีผลที่ต้องรอ: รอเงินเข้า หรือเงินเข้าแล้วแต่ยังไม่รู้ว่าช่องเปิดหรือไม่ */
 const isWaiting = (order: CustomerOrder) =>
   order.payment_status === "PENDING" || (order.payment_status === "SUCCEEDED" && !order.dispense_status);
+
+/** ส่งคำสั่งแล้วแต่ตู้ยังไม่รายงาน แสดงผลได้เลย แต่ต้องตามต่อเผื่อตู้ปฏิเสธ */
+const isAwaitingDoor = (order: CustomerOrder) => order.dispense_status === "COMMAND_SENT" && !order.door_opened;
 
 /**
  * รายการของเครื่องนี้ที่ตู้นี้ ผลลัพธ์อ่านจาก API เสมอ
@@ -73,18 +79,21 @@ export function useOrder(machineUuid: string) {
   }, [apply, clear]);
 
   const waiting = order !== null && isWaiting(order);
+  const awaitingDoor = order !== null && isAwaitingDoor(order);
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting && !awaitingDoor) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
     const timer = window.setInterval(onVisible, POLL_MS);
+    const giveUp = awaitingDoor ? window.setTimeout(() => window.clearInterval(timer), DOOR_RESULT_WAIT_MS) : undefined;
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(giveUp);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [waiting, refresh]);
+  }, [waiting, awaitingDoor, refresh]);
 
   const place = useCallback(async (slotNumber: number) => {
     try {

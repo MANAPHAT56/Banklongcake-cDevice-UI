@@ -53,6 +53,7 @@ export const th = {
 
   // ผลลัพธ์
   paymentSuccess: "ชำระเงินสำเร็จ",
+  slotOpened: (n: number | string) => `ช่อง ${n} เปิดแล้ว รับสินค้าได้เลย`,
   collectAt: (n: number | string) => `รับสินค้าที่ช่อง ${n}`,
   doorNotOpen: (id: number) =>
     `ถ้าประตูไม่เปิด แจ้งเลขที่รายการ ${id} กับเจ้าหน้าที่ประจำตู้`,

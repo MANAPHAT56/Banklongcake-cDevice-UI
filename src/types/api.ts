@@ -37,6 +37,8 @@ export type CustomerOrder = {
   payment_status: "PENDING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "EXPIRED";
   /** null = ยังไม่ชำระ หรือกำลังส่งคำสั่งเปิดช่อง */
   dispense_status: "COMMAND_SENT" | "NOT_DISPENSED" | null;
+  /** ตู้รายงานว่าเปิดช่องแล้ว ตู้ที่ใช้เฟิร์มแวร์ก่อน 2.0.0 ไม่รายงาน */
+  door_opened?: boolean;
   created_at: string;
   expires_at: string;
   payment_qr: string | null;
